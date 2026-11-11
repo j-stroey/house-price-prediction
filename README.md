@@ -5,7 +5,7 @@ Brainstorming doc: https://docs.google.com/document/d/1dT2Vo0HvSu2kQ9BhgFiecNwB9
 
 General info on the data: https://paezha.github.io/idealista18/ 
 
-* Tasks for Next week (~11th to 18th November)
+**Tasks for Next week (~11th to 18th November):**
 * Data Cleaning: Viktor, + potentially Toms (make own versions)
 * Initial Plots: Jonas
 * Create functioning models- that data can later be run through: Tom or Tom
