@@ -11,4 +11,4 @@ General info on the data: https://paezha.github.io/idealista18/
 * Create functioning models- that data can later be run through: Tom or Tom
 * Table/ Spreadsheet on how each variable works: Tom or Tom
 * Email data set creators to see if they know what's going on
-* Optional: visit them in Canada
+* Optional: visit them in Canada: Tom Walker
