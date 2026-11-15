@@ -12,3 +12,6 @@ General info on the data: https://paezha.github.io/idealista18/
 * Table/ Spreadsheet on how each variable works: Tom or Tom
 * Email data set creators to see if they know what's going on
 * Optional: visit them in Canada: Tom Walker
+
+**Link to google sheet explaining the variables**
+https://docs.google.com/spreadsheets/d/19JQghIBemr6X3HYUgGqakazgpSxmAqNoyyX_XAKX4ks/edit?usp=sharing 
