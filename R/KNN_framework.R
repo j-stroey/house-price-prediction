@@ -99,7 +99,7 @@ rmse_k <- sapply(k_vals, function(k) {
   p <- knn.reg(x.train.s, x.test.s, y.train, k = k)$pred
   sqrt(mean((p - y.test)^2))
 })
-data.frame(k = ks, rmse = rmse_k)
+data.frame(k = k_vals, rmse = rmse_k)
 
 #10. Visualise- These are all q basic so could beef them up w/ ggplot before presenting
 
@@ -110,7 +110,7 @@ abline(0, 1, col = "red", lwd = 2)
 
 #b. RMSE vs Chosen value of K for bias variance trade off
 plot(k_vals, rmse_k, type = "b", xlab = "k", ylab = "RMSE", main = "Error by k")
-points(ks[which.min(rmse_k)], min(rmse_k), col = "red", pch = 19, cex = 1.5)
+points(k_vals[which.min(rmse_k)], min(rmse_k), col = "red", pch = 19, cex = 1.5)
 
 
 #c. Residual histogram (are errors centred on zero, or skewed?)
