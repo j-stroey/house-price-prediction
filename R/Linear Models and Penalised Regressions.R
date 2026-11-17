@@ -7,19 +7,29 @@ library(idealista18)
 library(sf) 
 library(skimr) 
 library(glmnet)
+library(xgboost)
+
 
 # Parameters
 training_split <- 0.8 #Share of data to be used on training
 n_folds <- 10 # For LASSO/RIDGE
+results <- list() # Will return list
+
+# Getting polygons to support identifying neighbourhood fixed effects
+bcn_polys <- idealista18::Barcelona_Polygons |>
+  st_transform(st_crs(Barcelona_Sale)) |>      # match the CRS of the sales points
+  select(NEIGHBOURHOOD = LOCATIONNAME) 
 
 # Temporary data cleaning
 df <- Barcelona_Sale |>
-  sf::st_drop_geometry() %>% mutate(PERIOD=factor(PERIOD)) %>% 
+  st_join(bcn_polys, left = TRUE) %>% #Adding neighbour
+  sf::st_drop_geometry() %>% 
+  mutate(PERIOD=factor(PERIOD), log_area=log(CONSTRUCTEDAREA),
+         row_id = row_number()) %>%  #Adding log area, sampling handle
   select(-ASSETID, -UNITPRICE, -PARKINGSPACEPRICE,
-         -HASPARKINGSPACE, -ISPARKINGSPACEINCLUDEDINPRICE,
+         -ISPARKINGSPACEINCLUDEDINPRICE,
          -CONSTRUCTIONYEAR) %>% #Removing assetid, parking variables, construction year
-  na.omit() %>% # For now removing NA values
-  mutate(row_id = row_number()) #Adding a rowid for sampling
+  na.omit() # For now removing NA values
 
 # Quick skimr readout on the filtered data
 df %>% skim()
@@ -43,70 +53,68 @@ cat("y_train:", length(y_train), "\n")
 cat("y_test: ", length(y_test), "\n")
 
 #### LINEAR REGRESSIONS ####
-# Running simlpe linear model on training and predicting on test
+# Running simple linear model on training and predicting on test
 # Currently uses all columns
 
 regression <- lm(PRICE~., data=train)
 predict_lm <- predict(regression,test)
 
-results_lm <- data.frame(
+results[["linear_base"]] <- data.frame(
   actual    = y_test,
   predicted = as.numeric(predict_lm),
   residual = y_test - as.numeric(predict_lm),
   squared_error = (y_test - as.numeric(predict_lm))^2
 )
 
-summary(regression)
-summary(results_lm)
-
-# Using a log transformation
-
-# NOTE: USING LOG TRANFORM OF AREA TO CORRECT?
-regression_log <- lm(log(PRICE) ~ . - CONSTRUCTEDAREA + log(CONSTRUCTEDAREA), data = train)
+## Using a log transformation of price ##
+regression_log <- lm(log(PRICE) ~ . , data = train)
 # Transforming back to euros so we can compare
 predict_lm_log <- exp(predict(regression_log,test))
 
-results_lm_log <- data.frame(
+results[["log"]] <- data.frame(
   actual    = y_test,
   predicted = as.numeric(predict_lm_log),
   residual = y_test - as.numeric(predict_lm_log),
   squared_error = (y_test - as.numeric(predict_lm_log))^2
 )
 
-summary(regression_log)
-summary(results_lm_log)
+#### LASSO/RIDGE #### 
+# Alpha = 0 is ridge, 1 LASSO
+alphas <- c(0, 0.25, 0.5, 0.75, 1)
+fits    <- list()   
+for(i in alphas){
+  # Storing in dictionary so we can pull
+  key <- paste0("LASSO_RIDGE_Alpha:", i)
+  fits[[key]] <- cv.glmnet(x_train,y_train,alpha=i,nfolds=n_folds)
+  
+  #Using 1 SE away values
+  pred <- as.numeric(predict(fits[[key]], newx = x_test, s = "lambda.1se"))
+  
+  results[[key]] <- data.frame(
+    actual    = y_test,
+    predicted = as.numeric(pred),
+    residual = y_test - as.numeric(pred),
+    squared_error = (y_test - as.numeric(pred))^2
+  )
+}
 
-# Further comparisons of linear models
-comparison <- data.frame(
-  model = c("lm: PRICE", "lm: log(PRICE)"),
-  MSE   = c(mean(results_lm$squared_error),  mean(results_lm_log$squared_error)),
-  MAE   = c(mean(abs(results_lm$residual)),  mean(abs(results_lm_log$residual))),
-  MedAE = c(median(abs(results_lm$residual)), median(abs(results_lm_log$residual)))
-)
-comparison
+# Trying gboosting on raw price
+xgb_fit <- xgboost(data = x_train, label = y_train, nrounds = 500, eta = 0.05, max_depth = 6, subsample = 0.8, colsample_bytree = 0.8, verbose = 0)
+results[["xgb_log"]] <- data.frame(
+  actual = y_test, predicted = predict(xgb_fit, x_test)) |> mutate(residual = actual - predicted, squared_error = residual^2)
 
-#### LASSO #### 
-cv_fit <- cv.glmnet(x_train,y_train,alpha=1,nfolds=n_folds)
-coef(cv_fit, s = "lambda.1se") # Using predictors 1SE away like in class
+# Comparing results
+results_all <- bind_rows(results, .id = "key")
 
-pred <- predict(cv_fit, newx = x_test, s = "lambda.1se")
-
-results <- data.frame(
-  actual    = y_test,
-  predicted = as.numeric(pred),
-  residual = y_test - as.numeric(pred),
-  squared_error = (y_test - as.numeric(pred))^2
-)
-
-ggplot(results, aes(x = actual, y = predicted)) +
-  geom_point(alpha = 0.5) +
-  geom_abline(slope = 1, intercept = 0, colour = "red", linetype = "dashed") +
-  labs(
-    title = "LASSO: predicted vs actual PRICE",
-    x = "Actual PRICE",
-    y = "Predicted PRICE"
-  ) +
-  theme_minimal()
-
-print(paste0("LASSO model MSE:",mean(results$squared_error)))
-print(paste0("Difference between LASSO and linear MSE",mean(results$squared_error) - mean(results_lm$squared_error)))
+comparison_all <- results_all |>
+  group_by(key) |>
+  summarise(
+    n     = n(),
+    MSE   = mean(squared_error),
+    RMSE  = sqrt(MSE),
+    MAE   = mean(abs(residual)),
+    MedAE = median(abs(residual)),
+    MedAPE = median(abs(residual) / actual)
+  ) |>
+  arrange(MAE)
+comparison_all
