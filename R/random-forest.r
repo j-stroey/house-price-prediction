@@ -19,7 +19,7 @@ target <- "UNITPRICE"
 data <- na.omit(listings[, c(target, predictors)])
 
 # 2. Split the data 80/20
-set.seed(123)
+set.seed(123) # already set in config as well
 train_rows <- sample.int(nrow(data), size = floor(0.8 * nrow(data)))
 train <- data[train_rows, ]
 test <- data[-train_rows, ]
@@ -29,18 +29,25 @@ y_train <- train[,target]
 X_test <- test[, predictors]
 y_test <- test[,target]
 
-# 3. Try a few values of mtry (the number of candidates at each split).
-# Select mtry using out-of-bag RMSE from the training data.
+# 3. Hyperparameter tuning, based on OOB:
 length(predictors)
+
 tuning <- expand.grid(
-  mtry = c(12, 18, 24, 30),
-  nodesize = c(5, 10, 15, 20, 25)
+  mtry = c(15, 20, 25, 30, 35),
+  nodesize = c(5, 10, 15, 20)
 )
 tuning$oob_rmse <- NA_real_
 tuning$oob_mse <- NA_real_
 
+# Setting n trees and storage for MSE vectors for all trees:
 n_trees = 20
+rmse_by_tree <- matrix(
+  NA_real_,
+  nrow = n_trees,
+  ncol = nrow(tuning)
+)
 
+# looping over parameter grid:
 for (i in seq_len(nrow(tuning))) {
 
   # Fit tree:
@@ -54,6 +61,7 @@ for (i in seq_len(nrow(tuning))) {
   )
 
   # Save performance metrics:
+  rmse_by_tree[, i] <- sqrt(fit$mse)
   tuning$oob_mse[i] <- tail(fit$mse,1)
   tuning$oob_rmse[i] <- sqrt(tail(fit$mse, 1))
 }
@@ -61,24 +69,49 @@ for (i in seq_len(nrow(tuning))) {
 print(tuning)
 
 # Plotting hyperparameter search:
-p_hyperparams <- ggplot(tuning, aes(x = mtry, y = oob_rmse, colour = factor(nodesize))) +
-  geom_line() +
-  geom_point(size = 2.5) +
-  scale_x_continuous(breaks = sort(unique(tuning$mtry))) +
-  scale_y_continuous(labels = scales::label_comma()) +
+p_hyperparams <- ggplot(
+  tuning, aes(x = mtry, y = oob_rmse, colour = factor(nodesize)))+
+  geom_line()+
+  geom_point(size = 2.5)+
+  scale_x_continuous(breaks = sort(unique(tuning$mtry)))+
+  scale_y_continuous(labels = scales::label_comma())+
   scale_colour_manual(values = unname(jonas_colors))+
+  theme(legend.title.position = "top") +
+  guides(colour = guide_legend(nrow = 1))+
   labs(
     title = "**Random forest:** hyperparameter search",
     x = "Predictors considered at each split",
     y = "Out-of-bag RMSE (€)",
-    colour = "Node size (stopping criterion)",
-    caption = glue("Number of trees per forest: {n_trees}")
+    colour = "Node size (stopping criterion)"
   )
 
+rmse_by_size <- data.frame(
+  n_trees = seq_len(nrow(rmse_by_tree)),
+  mean_oob_rmse = rowMeans(rmse_by_tree)
+)
+
+p_forest_size <- ggplot(
+  rmse_by_size, aes(n_trees, mean_oob_rmse))+
+  geom_line(colour = "black", linewidth = 0.8)+
+  scale_y_continuous(labels = scales::label_comma())+
+  labs(
+    title = "forest size",
+    x = "Number of trees",
+    y = "Mean OOB RMSE (€)"
+  )
 p_hyperparams
+# Combine plots 
+p_combined <- patchwork::wrap_plots(
+  p_hyperparams + labs(caption = NULL),
+  p_forest_size,
+  nrow = 1,
+  widths = c(2, 1))+
+  patchwork::plot_annotation(
+    caption = glue::glue("Number of trees per forest: {n_trees}")
+  )
 
 # Export tuning plot:
-p_hyperparams |> ggsave(filename="output/random-forest-tuning.pdf", height=4, width=7)
+p_combined |> ggsave(filename="output/random-forest-tuning.pdf", height=4, width=8)
 
 # Picking the best model:
 best_hyperparams <- tuning$mtry[which.min(tuning$oob_rmse)]
