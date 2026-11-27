@@ -10,9 +10,9 @@ listings <- sf::st_drop_geometry(idealista18::Barcelona_Sale)
 #listings |> rio::export("data/barcelona_data_not_clean.csv")
 
 predictors <- c(
-  "CONSTRUCTEDAREA", "ROOMNUMBER", "BATHNUMBER", "HASTERRACE",
-  "HASLIFT", "DISTANCE_TO_CITY_CENTER", "DISTANCE_TO_METRO"
+  "CONSTRUCTEDAREA", "ROOMNUMBER", "BATHNUMBER", "HASTERRACE", "HASLIFT", "HASAIRCONDITIONING", "HASPARKINGSPACE","ISPARKINGSPACEINCLUDEDINPRICE", "PARKINGSPACEPRICE", "HASNORTHORIENTATION", "HASSOUTHORIENTATION", "HASEASTORIENTATION", "HASWESTORIENTATION", "HASBOXROOM", "HASWARDROBE", "HASSWIMMINGPOOL", "HASDOORMAN", "HASGARDEN", "ISDUPLEX","ISSTUDIO", "ISINTOPFLOOR","CONSTRUCTIONYEAR", "FLOORCLEAN", "CADCONSTRUCTIONYEAR", "CADMAXBUILDINGFLOOR","CADDWELLINGCOUNT", "CADASTRALQUALITYID", "BUILTTYPEID_1", "BUILTTYPEID_2","BUILTTYPEID_3", "DISTANCE_TO_CITY_CENTER", "DISTANCE_TO_METRO", "DISTANCE_TO_DIAGONAL", "LONGITUDE", "LATITUDE" 
 )
+
 target <- "UNITPRICE"
 
 # For now just dropping all missings:
@@ -31,12 +31,15 @@ y_test <- test[,target]
 
 # 3. Try a few values of mtry (the number of candidates at each split).
 # Select mtry using out-of-bag RMSE from the training data.
+length(predictors)
 tuning <- expand.grid(
-  mtry = c(2, 4, 6),
-  nodesize = c(5, 10, 20, 40)
+  mtry = c(12, 18, 24, 30),
+  nodesize = c(5, 10, 15, 20, 25)
 )
 tuning$oob_rmse <- NA_real_
 tuning$oob_mse <- NA_real_
+
+n_trees = 20
 
 for (i in seq_len(nrow(tuning))) {
 
@@ -46,32 +49,36 @@ for (i in seq_len(nrow(tuning))) {
     y = y_train,
     mtry = tuning$mtry[i],
     nodesize = tuning$nodesize[i],
-    ntree = 10,
+    ntree = n_trees,
     do.trace = 10
   )
 
   # Save performance metrics:
-  tuning$oob_mse[i] <- fit$mse
+  tuning$oob_mse[i] <- tail(fit$mse,1)
   tuning$oob_rmse[i] <- sqrt(tail(fit$mse, 1))
 }
 
 print(tuning)
 
-
-ggplot(tuning, aes(x = mtry, y = oob_rmse, colour = factor(nodesize))) +
+# Plotting hyperparameter search:
+p_hyperparams <- ggplot(tuning, aes(x = mtry, y = oob_rmse, colour = factor(nodesize))) +
   geom_line() +
   geom_point(size = 2.5) +
   scale_x_continuous(breaks = sort(unique(tuning$mtry))) +
   scale_y_continuous(labels = scales::label_comma()) +
+  scale_colour_manual(values = unname(jonas_colors))+
   labs(
-    x = "Predictors considered at each split (mtry)",
+    title = "**Random forest:** hyperparameter search",
+    x = "Predictors considered at each split",
     y = "Out-of-bag RMSE (€)",
-    colour = "nodesize"
-  ) +
-  theme_bw() +
-  theme(legend.position = "bottom")
+    colour = "Node size (stopping criterion)",
+    caption = glue("Number of trees per forest: {n_trees}")
+  )
 
+p_hyperparams
 
+# Export tuning plot:
+p_hyperparams |> ggsave(filename="output/random-forest-tuning.pdf", height=4, width=7)
 
 # Picking the best model:
 best_hyperparams <- tuning$mtry[which.min(tuning$oob_rmse)]
@@ -80,12 +87,12 @@ best_hyperparams <- tuning$mtry[which.min(tuning$oob_rmse)]
 rf <- randomForest::randomForest(
   x = X_train,
   y = y_train,
-  mtry = best_mtry,
-  ntree = 200,
+  mtry = best_hyperparams$mtry,
+  nodesize = best_hyperparams$nodesize,
+  ntree = 500,
   do.trace=10
 )
 
 predictions <- predict(rf, newdata = X_test)
 test_rmse <- sqrt(mean((y_test - predictions)^2))
 
-cat(sprintf("Selected mtry: %d\nTest RMSE: EUR %.2f\n", best_mtry, test_rmse))
