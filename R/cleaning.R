@@ -1,0 +1,231 @@
+# Cleaning Barcelona_Sale (idealista18) ----------------------------------
+# Simple filters, then duplicate listings are collapsed: same ASSETID and
+# unscrambled features, within 120 m of each other and a similar price.
+# No columns are removed here; that is done at a later stage.
+
+if (!require("pacman")) install.packages("pacman")
+pacman::p_load(tidyverse, idealista18, sf)
+
+obs <- tibble(
+  "action" = character(),
+  "observations" = integer()
+)
+
+# 1. Load raw data --------------------------------------------------------
+
+bcn <- Barcelona_Sale # sf object, geometry kept
+
+obs <- obs |>
+  add_row(
+    action = "Load raw data",
+    observations = nrow(bcn)
+  )
+
+# 2. Coordinates in metres, then drop geometry ----------------------------
+
+# The geometry is in degrees (EPSG:4326). To measure Euclidean distance in
+# metres we project it to UTM zone 31N (EPSG:25831), the standard
+# projection for Catalonia, and store the coordinates as X and Y.
+coords_m <- bcn |>
+  st_transform(crs = 25831) |>
+  st_coordinates()
+
+bcn <- bcn |>
+  mutate(
+    X = coords_m[, "X"],
+    Y = coords_m[, "Y"]
+  ) |>
+  st_drop_geometry() |>
+  as_tibble()
+
+# 3. Remove implausible values --------------------------------------------
+
+# Area bounds follow the paper's anonymisation script (20-500 m2)
+bcn <- bcn |>
+  filter(
+    CONSTRUCTEDAREA >= 20,
+    CONSTRUCTEDAREA <= 500,
+    ROOMNUMBER <= 10,
+    BATHNUMBER >= 1,
+    BATHNUMBER <= 6,
+    !(ROOMNUMBER == 0 & ISSTUDIO == 0) # 0 bedrooms but not a studio
+  )
+
+obs <- obs |>
+  add_row(
+    action = "Remove implausible values",
+    observations = nrow(bcn)
+  )
+
+# 4. Collapse duplicate listings ------------------------------------------
+
+# Rows with the same ASSETID are treated as duplicates only if all
+# unscrambled features below are identical.
+#
+# Not compared, because they were masked for anonymisation:
+#   PRICE, UNITPRICE (randomised by +/- 2.5%)
+#   LONGITUDE, LATITUDE (moved 30-60 m)
+#   DISTANCE_TO_CITY_CENTER, DISTANCE_TO_METRO, DISTANCE_TO_DIAGONAL
+#   (computed from the masked coordinates)
+
+comparison_vars <- c(
+  # identifier and quarter
+  "ASSETID", "PERIOD",
+  # size and layout
+  "CONSTRUCTEDAREA", "ROOMNUMBER", "BATHNUMBER",
+  # amenities
+  "HASTERRACE", "HASLIFT", "HASAIRCONDITIONING", "AMENITYID",
+  "HASPARKINGSPACE", "ISPARKINGSPACEINCLUDEDINPRICE", "PARKINGSPACEPRICE",
+  "HASBOXROOM", "HASWARDROBE", "HASSWIMMINGPOOL", "HASDOORMAN", "HASGARDEN",
+  # orientation
+  "HASNORTHORIENTATION", "HASSOUTHORIENTATION",
+  "HASEASTORIENTATION", "HASWESTORIENTATION",
+  # type of flat
+  "ISDUPLEX", "ISSTUDIO", "ISINTOPFLOOR", "FLOORCLEAN", "FLATLOCATIONID",
+  # building (advertiser and cadastre)
+  "CONSTRUCTIONYEAR", "CADCONSTRUCTIONYEAR", "CADMAXBUILDINGFLOOR",
+  "CADDWELLINGCOUNT", "CADASTRALQUALITYID",
+  # condition
+  "BUILTTYPEID_1", "BUILTTYPEID_2", "BUILTTYPEID_3"
+)
+
+# 4a. Helper functions ----------------------------------------------------
+
+# Split listings by location: no two listings in a subgroup are more than
+# max_metres apart (complete linkage). Masking moves each listing 30-60 m,
+# so two copies of the same flat can be at most 2 x 60 = 120 m apart.
+# Returns 0, 1, 2, ... for each listing.
+split_by_distance <- function(x, y, max_metres = 120) {
+  if (length(x) == 1) {
+    return(0)
+  }
+  distances <- dist(cbind(x, y))
+  clusters <- hclust(distances, method = "complete")
+  cutree(clusters, h = max_metres) - 1
+}
+
+# TRUE if the price range is too large to come from masking alone.
+# Prices are rounded to 1,000, so the highest price may have been rounded
+# up by 500 and the lowest rounded down by 500
+price_range_too_large <- function(price, max_pct = 0.05) {
+  highest <- max(price) - 500
+  lowest <- min(price) + 500
+  (highest - lowest) / lowest > max_pct
+}
+
+# Assign each listing to the lowest-price or the highest-price listing,
+# whichever is closer in price. If exactly in between, assign it to the
+# one that is closer in metres. If that is also a tie, assign it to the
+# lowest-price side. Returns TRUE for the low side, FALSE for the high side.
+closer_to_low_price <- function(price, x, y) {
+  is_low_anchor <- price == min(price)
+  is_high_anchor <- price == max(price)
+  
+  gap_to_low <- price - min(price)
+  gap_to_high <- max(price) - price
+  
+  # distance in metres to the nearest low / high anchor listing
+  metres_to_low <- map_dbl(seq_along(price), \(i) {
+    min(sqrt((x[i] - x[is_low_anchor])^2 + (y[i] - y[is_low_anchor])^2))
+  })
+  metres_to_high <- map_dbl(seq_along(price), \(i) {
+    min(sqrt((x[i] - x[is_high_anchor])^2 + (y[i] - y[is_high_anchor])^2))
+  })
+  
+  case_when(
+    gap_to_low < gap_to_high ~ TRUE,
+    gap_to_low > gap_to_high ~ FALSE,
+    metres_to_low <= metres_to_high ~ TRUE, # tie in metres goes low
+    .default = FALSE
+  )
+}
+
+# Split listings by price, repeating until no subgroup has a price range
+# that is too large. Returns 0, 1, 2, ... ordered from lowest to highest
+# price.
+split_by_price <- function(price, x, y) {
+  if (length(price) == 1 || !price_range_too_large(price)) {
+    return(rep(0, length(price)))
+  }
+  
+  is_low <- closer_to_low_price(price, x, y)
+  
+  groups <- numeric(length(price))
+  groups[is_low] <- split_by_price(price[is_low], x[is_low], y[is_low])
+  groups[!is_low] <- split_by_price(price[!is_low], x[!is_low], y[!is_low]) +
+    max(groups[is_low]) + 1
+  groups
+}
+
+# 4b. Split and collapse --------------------------------------------------
+
+# Within each group of duplicates:
+# 1. split by location (SPATIAL_GROUP)
+# 2. split each location subgroup by price (PRICE_GROUP)
+# 3. collapse each final subgroup into one row:
+#    - masked variables are replaced by their subgroup average
+#    - UNITPRICE is recalculated only for collapsed rows
+#    - rows without duplicates (N_DUPLICATES == 0) keep their original values
+bcn <- bcn |>
+  group_by(across(all_of(comparison_vars))) |>
+  mutate(SPATIAL_GROUP = split_by_distance(X, Y)) |>
+  group_by(SPATIAL_GROUP, .add = TRUE) |>
+  mutate(PRICE_GROUP = split_by_price(PRICE, X, Y)) |>
+  group_by(PRICE_GROUP, .add = TRUE) |>
+  mutate(
+    N_DUPLICATES = n() - 1,
+    PRICE = mean(PRICE),
+    LONGITUDE = mean(LONGITUDE),
+    LATITUDE = mean(LATITUDE),
+    X = mean(X),
+    Y = mean(Y),
+    DISTANCE_TO_CITY_CENTER = mean(DISTANCE_TO_CITY_CENTER),
+    DISTANCE_TO_METRO = mean(DISTANCE_TO_METRO),
+    DISTANCE_TO_DIAGONAL = mean(DISTANCE_TO_DIAGONAL)
+  ) |>
+  slice(1) |>
+  ungroup() |>
+  mutate(
+    UNITPRICE = if_else(
+      N_DUPLICATES > 0,
+      PRICE / CONSTRUCTEDAREA,
+      UNITPRICE
+    )
+  )
+
+obs <- obs |>
+  add_row(
+    action = "Remove douplicate listings",
+    observations = nrow(bcn)
+  )
+
+# 5. Recode categorical variables -----------------------------------------
+
+bcn <- bcn |>
+  mutate(
+    PERIOD = factor(PERIOD),
+    AMENITYID = factor(
+      AMENITYID,
+      levels = 1:3,
+      labels = c("none", "kitchen", "kitchen_furniture")
+    ),
+    FLATLOCATIONID = case_when(
+      FLATLOCATIONID == 1 ~ "exterior",
+      FLATLOCATIONID == 2 ~ "interior",
+      is.na(FLATLOCATIONID) ~ "unknown"
+    ),
+    FLATLOCATIONID = factor(FLATLOCATIONID),
+    CONDITION = case_when(
+      BUILTTYPEID_1 == 1 ~ "new",
+      BUILTTYPEID_2 == 1 ~ "to_restore",
+      BUILTTYPEID_3 == 1 ~ "good"
+    ),
+    CONDITION = factor(CONDITION, levels = c("good", "to_restore", "new"))
+  )
+
+# 6. Check ----------------------------------------------------------------
+
+na_counts <- colSums(is.na(bcn))
+na_counts[na_counts > 0]    # CONSTRUCTIONYEAR and FLOORCLEAN still have NAs
+
+# write_csv(bcn, "barcelona_listings.csv")
