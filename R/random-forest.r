@@ -1,43 +1,46 @@
 # Random forest for total asking price in Barcelona
 source("R/config.r")
-help(glmnet)
-# 1. Select the target and a small set of predictors.
-# Use listing characteristics available at prediction time.
-# (for now i dont use all variables)
+
 #listings <- sf::st_drop_geometry(idealista18::Barcelona_Sale)
 
-# Save backup version of data:
-#listings |> rio::export("data/barcelona_data_not_clean.csv")
+# 1: load in clean data set and define variables:
+data <- import("data/barcelona_listings.csv")
 
-listings <- import("data/barcelona_listings.csv")
-
-listings |> glimpse()
+data |> glimpse()
 
 predictors <- c(
-  "CONSTRUCTEDAREA", "ROOMNUMBER", "BATHNUMBER", "HASTERRACE", "HASLIFT", "HASAIRCONDITIONING", "HASPARKINGSPACE", "PARKINGSPACEPRICE", "HASNORTHORIENTATION", "HASSOUTHORIENTATION", "HASEASTORIENTATION", "HASWESTORIENTATION", "HASBOXROOM", "HASWARDROBE", "HASSWIMMINGPOOL", "HASDOORMAN", "HASGARDEN", "ISDUPLEX","ISSTUDIO", "ISINTOPFLOOR","CONSTRUCTIONYEAR", "FLOORCLEAN", "CADCONSTRUCTIONYEAR", "CADMAXBUILDINGFLOOR","CADDWELLINGCOUNT", "CADASTRALQUALITYID", "BUILTTYPEID_1", "BUILTTYPEID_2","BUILTTYPEID_3", "DISTANCE_TO_CITY_CENTER", "DISTANCE_TO_METRO", "DISTANCE_TO_DIAGONAL", "LONGITUDE", "LATITUDE" 
+  "CONSTRUCTEDAREA", "ROOMNUMBER", "BATHNUMBER", "HASTERRACE", "HASLIFT", "HASAIRCONDITIONING", "HASPARKINGSPACE", "PARKINGSPACEPRICE", "HASNORTHORIENTATION", "HASSOUTHORIENTATION", "HASEASTORIENTATION", "HASWESTORIENTATION", "HASBOXROOM", "HASWARDROBE", "HASSWIMMINGPOOL", "HASDOORMAN", "HASGARDEN", "ISDUPLEX","ISSTUDIO", "ISINTOPFLOOR", "FLOORCLEAN", "CADCONSTRUCTIONYEAR", "CADMAXBUILDINGFLOOR","CADDWELLINGCOUNT", "CADASTRALQUALITYID", "BUILTTYPEID_1", "BUILTTYPEID_2","BUILTTYPEID_3", "DISTANCE_TO_CITY_CENTER", "DISTANCE_TO_METRO", "DISTANCE_TO_DIAGONAL", "LONGITUDE", "LATITUDE", "LOCATIONNAME"
 )
 
 target <- "UNITPRICE"
 
-# For now just dropping all missings:
-data <- na.omit(listings[, c(target, predictors)])
+# Recoding categorical variables to factors:
+data <- data |> 
+  mutate(
+    LOCATIONNAME = factor(LOCATIONNAME),
+    CADASTRALQUALITYID = factor(CADASTRALQUALITYID)
+  )
+
+data |> distinct(LOCATIONNAME)
+      
+# Making sure there are no more missings:
+if(nrow(data) != nrow(na.omit(data[, c(target, predictors)]))){
+  stop("Missing values were dropped.. this should not happen here!")}
 
 # 2. Split the data 80/20
-set.seed(123) # already set in config as well
-train_rows <- sample.int(nrow(data), size = floor(0.8 * nrow(data)))
-train <- data[train_rows, ]
-test <- data[-train_rows, ]
+train <- data |> filter(is_train==1)
+test <- data |> filter(is_train==0)
 
 X_train <- train[, predictors]
-y_train <- train[,target]
+y_train <- train[[target]]
 X_test <- test[, predictors]
-y_test <- test[,target]
+y_test <- test[[target]]
 
 # 3. Hyperparameter tuning, based on OOB:
 length(predictors)
 
 tuning <- expand.grid(
-  mtry = c(15, 20, 25, 30, 35),
+  mtry = c(12, 16, 22, 26, 30, 34),
   nodesize = c(5, 10, 15, 20)
 )
 tuning$oob_rmse <- NA_real_
@@ -117,19 +120,44 @@ p_combined <- patchwork::wrap_plots(
 # Export tuning plot:
 p_combined |> ggsave(filename="output/random-forest-tuning.pdf", height=4, width=8)
 
-# Picking the best model:
-best_hyperparams <- tuning$mtry[which.min(tuning$oob_rmse)]
+# 4. Fit the final forest and evaluate test RMSE
+best_hyperparams <- tuning[which.min(tuning$oob_rmse), ]
 
-# 4. Fit the final forest and calculate test RMSE in euros.
 rf <- randomForest::randomForest(
   x = X_train,
   y = y_train,
   mtry = best_hyperparams$mtry,
   nodesize = best_hyperparams$nodesize,
-  ntree = 500,
-  do.trace=10
+  ntree = 20,
+  importance = TRUE,
+  do.trace = 10
 )
 
 predictions <- predict(rf, newdata = X_test)
 test_rmse <- sqrt(mean((y_test - predictions)^2))
 
+# 5. Rank predictors by out-of-bag permutation importance
+imp <- randomForest::importance(rf, type = 1, scale = FALSE)
+
+predictor_importance <- data.frame(
+  predictor = rownames(imp),
+  increase_in_mse = imp[, 1],
+  row.names = NULL
+) |>
+  dplyr::arrange(dplyr::desc(increase_in_mse))
+
+# Plot the 10 most important predictors
+p_importance <- ggplot(
+  head(predictor_importance, 10),
+  aes(x = reorder(predictor, increase_in_mse), y = increase_in_mse)
+) +
+  geom_col(fill = bse_blue, width = 0.7) +
+  coord_flip() +
+  scale_y_continuous(labels = scales::label_comma()) +
+  labs(
+    title = "**Random forest:** top 10 predictors",
+    x = NULL,
+    y = "Increase in out-of-bag MSE"
+  )
+
+print(p_importance)
