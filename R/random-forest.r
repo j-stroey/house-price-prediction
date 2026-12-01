@@ -1,16 +1,20 @@
 # Random forest for total asking price in Barcelona
 source("R/config.r")
-
+help(glmnet)
 # 1. Select the target and a small set of predictors.
 # Use listing characteristics available at prediction time.
 # (for now i dont use all variables)
-listings <- sf::st_drop_geometry(idealista18::Barcelona_Sale)
+#listings <- sf::st_drop_geometry(idealista18::Barcelona_Sale)
 
 # Save backup version of data:
 #listings |> rio::export("data/barcelona_data_not_clean.csv")
 
+listings <- import("data/barcelona_listings.csv")
+
+listings |> glimpse()
+
 predictors <- c(
-  "CONSTRUCTEDAREA", "ROOMNUMBER", "BATHNUMBER", "HASTERRACE", "HASLIFT", "HASAIRCONDITIONING", "HASPARKINGSPACE","ISPARKINGSPACEINCLUDEDINPRICE", "PARKINGSPACEPRICE", "HASNORTHORIENTATION", "HASSOUTHORIENTATION", "HASEASTORIENTATION", "HASWESTORIENTATION", "HASBOXROOM", "HASWARDROBE", "HASSWIMMINGPOOL", "HASDOORMAN", "HASGARDEN", "ISDUPLEX","ISSTUDIO", "ISINTOPFLOOR","CONSTRUCTIONYEAR", "FLOORCLEAN", "CADCONSTRUCTIONYEAR", "CADMAXBUILDINGFLOOR","CADDWELLINGCOUNT", "CADASTRALQUALITYID", "BUILTTYPEID_1", "BUILTTYPEID_2","BUILTTYPEID_3", "DISTANCE_TO_CITY_CENTER", "DISTANCE_TO_METRO", "DISTANCE_TO_DIAGONAL", "LONGITUDE", "LATITUDE" 
+  "CONSTRUCTEDAREA", "ROOMNUMBER", "BATHNUMBER", "HASTERRACE", "HASLIFT", "HASAIRCONDITIONING", "HASPARKINGSPACE", "PARKINGSPACEPRICE", "HASNORTHORIENTATION", "HASSOUTHORIENTATION", "HASEASTORIENTATION", "HASWESTORIENTATION", "HASBOXROOM", "HASWARDROBE", "HASSWIMMINGPOOL", "HASDOORMAN", "HASGARDEN", "ISDUPLEX","ISSTUDIO", "ISINTOPFLOOR","CONSTRUCTIONYEAR", "FLOORCLEAN", "CADCONSTRUCTIONYEAR", "CADMAXBUILDINGFLOOR","CADDWELLINGCOUNT", "CADASTRALQUALITYID", "BUILTTYPEID_1", "BUILTTYPEID_2","BUILTTYPEID_3", "DISTANCE_TO_CITY_CENTER", "DISTANCE_TO_METRO", "DISTANCE_TO_DIAGONAL", "LONGITUDE", "LATITUDE" 
 )
 
 target <- "UNITPRICE"
@@ -40,7 +44,7 @@ tuning$oob_rmse <- NA_real_
 tuning$oob_mse <- NA_real_
 
 # Setting n trees and storage for MSE vectors for all trees:
-n_trees = 20
+n_trees = 100
 rmse_by_tree <- matrix(
   NA_real_,
   nrow = n_trees,
@@ -82,7 +86,7 @@ p_hyperparams <- ggplot(
     title = "**Random forest:** hyperparameter search",
     x = "Predictors considered at each split",
     y = "Out-of-bag RMSE (€)",
-    colour = "Node size (stopping criterion)"
+    colour = "Node size"
   )
 
 rmse_by_size <- data.frame(
