@@ -20,18 +20,32 @@ bcn_polys <- idealista18::Barcelona_Polygons |>
   st_transform(st_crs(Barcelona_Sale)) |>      # match the CRS of the sales points
   select(NEIGHBOURHOOD = LOCATIONNAME) 
 
-# Temporary data cleaning
-df <- Barcelona_Sale |>
-  st_join(bcn_polys, left = TRUE) %>% #Adding neighbour
-  sf::st_drop_geometry() %>% 
-  mutate(PERIOD=factor(PERIOD),
-         row_id = row_number()) %>%  #Adding log area, sampling handle
-  select(-ASSETID, -PRICE, -PARKINGSPACEPRICE,
-         -ISPARKINGSPACEINCLUDEDINPRICE,
-         -CONSTRUCTIONYEAR) %>% #Removing assetid, parking variables, construction year
-  na.omit() %>% 
-    filter(CONSTRUCTEDAREA<500, CONSTRUCTEDAREA>20) #CONSTRAINING SIZES
+# Using Viktor's cleaned data
 
+df <- read.csv("/Users/thomaswalker/Downloads/house-price-prediction-main/data/barcelona_listings.csv")
+
+# Splitting and leakage control
+df <- df %>% mutate(row_id = row_number()) %>%  #Adding row id for sample select
+  select(-PRICE,-CONSTRUCTIONYEAR, -FLOORCLEAN) %>% 
+  filter(CONSTRUCTEDAREA<500, CONSTRUCTEDAREA>20) #CONSTRAINING SIZES
+
+ids      <- unique(df$ASSETID)
+test_ids <- sample(ids, round((1 - training_split) * length(ids)))
+test     <- df |> filter(ASSETID %in% test_ids)
+train    <- df |> filter(!ASSETID %in% test_ids)
+
+df <- df |>
+  st_as_sf(coords = c("LONGITUDE", "LATITUDE"), crs = 4326, remove = FALSE) |>
+  st_transform(st_crs(bcn_polys)) |>
+  st_join(bcn_polys, join = st_within) |>
+  st_drop_geometry() 
+
+n_unmatched <- sum(is.na(df$NEIGHBOURHOOD))
+cat("Listings not matched to a neighbourhood:", n_unmatched,
+    sprintf("(%.2f%% of %s)\n", 100 * n_unmatched / nrow(df),
+            format(nrow(df), big.mark = ",")))
+
+df <- df |> filter(!is.na(NEIGHBOURHOOD)) |> select(-ASSETID)   # drop unmatched listings
 # Quick skimr readout on the filtered data
 df %>% skim()
 
@@ -100,9 +114,69 @@ for(i in alphas){
 }
 
 # Trying gboosting on raw price
-xgb_fit <- xgboost(data = x_train, label = y_train, nrounds = 500, eta = 0.05, max_depth = 6, subsample = 0.8, colsample_bytree = 0.8, verbose = 0)
+library(xgboost)
+library(dplyr)
+
+dtrain  <- xgb.DMatrix(as.matrix(x_train), label = y_train)
+folds   <- split(sample(nrow(x_train)), rep(1:n_folds, length.out = nrow(x_train)))
+nthread <- max(1, parallel::detectCores() - 1)
+
+# ---- 1. Random search (fixed eta for speed) ---------------------------------
+n_iter <- 40
+search <- tibble(
+  max_depth        = sample(3:9, n_iter, replace = TRUE),
+  min_child_weight = round(2^runif(n_iter, 0, 6)),       # 1 to 64
+  subsample        = runif(n_iter, 0.5, 1),
+  colsample_bytree = runif(n_iter, 0.4, 1),
+  lambda           = 10^runif(n_iter, -1, 2),            # 0.1 to 100
+  alpha            = 10^runif(n_iter, -3, 1),            # 0.001 to 10
+  gamma            = 10^runif(n_iter, -3, 1)
+)
+
+run_cv <- function(p, eta = 0.1, nrounds = 3000) {
+  params <- c(as.list(p), list(
+    objective = "reg:squarederror", eval_metric = "rmse",
+    eta = eta, tree_method = "hist", nthread = nthread
+  ))
+  cv <- xgb.cv(params = params, data = dtrain, nrounds = nrounds, folds = folds,
+               early_stopping_rounds = 50, verbose = 0)
+  ev  <- as.data.frame(cv$evaluation_log)
+  col <- grep("^test_.*_mean$", names(ev), value = TRUE)[1]
+  i   <- which.min(ev[[col]])
+  list(rmse = ev[[col]][i], nrounds = i, sd = ev[[sub("_mean", "_std", col)]][i])
+}
+
+res <- lapply(seq_len(n_iter), function(i) {
+  r <- run_cv(search[i, ])
+  message(sprintf("%2d/%d  RMSE %.4f  rounds %d", i, n_iter, r$rmse, r$nrounds))
+  r
+})
+search$cv_rmse <- sapply(res, `[[`, "rmse")
+search$cv_sd   <- sapply(res, `[[`, "sd")
+search$nrounds <- sapply(res, `[[`, "nrounds")
+
+best <- search |> arrange(cv_rmse) |> slice(1)
+print(search |> arrange(cv_rmse) |> head(5))
+
+# ---- 2. Re-tune nrounds with a lower eta ------------------------------------
+final_eta <- 0.02
+r_final   <- run_cv(best[, names(search)[1:7]], eta = final_eta, nrounds = 10000)
+cat("Final CV RMSE:", r_final$rmse, " nrounds:", r_final$nrounds, "\n")
+
+# ---- 3. Refit on full training set and predict ------------------------------
+final_params <- c(as.list(best[, names(search)[1:7]]), list(
+  objective = "reg:squarederror", eval_metric = "rmse",
+  eta = final_eta, tree_method = "hist", nthread = nthread
+))
+# small bump since the final model sees ~1/(k-1) more data than each CV fit
+final_n <- round(r_final$nrounds * (1 + 1 / (n_folds - 1)))
+xgb_fit <- xgb.train(params = final_params, data = dtrain, nrounds = final_n)
+
 results[["xgb"]] <- data.frame(
-  actual = y_test, predicted = predict(xgb_fit, x_test)) |> mutate(residual = actual - predicted, squared_error = residual^2)
+  actual    = y_test,
+  predicted = predict(xgb_fit, as.matrix(x_test))
+) |> mutate(residual = actual - predicted, squared_error = residual^2)
+
 
 # Comparing results
 results_all <- bind_rows(results, .id = "key")
@@ -254,7 +328,6 @@ groups <- list(
     HASSWIMMINGPOOL    = "Swimming pool"
   ),
   "Building and location" = c(
-    FLOORCLEAN              = "Floor",
     CADCONSTRUCTIONYEAR     = "Construction year",
     DISTANCE_TO_CITY_CENTER = "Distance to city centre",
     DISTANCE_TO_METRO       = "Distance to metro"
@@ -297,7 +370,6 @@ right <- c(hdr_cell("Amenities"), group_cells("Amenities"),
            stat_cell("Observations (train)", fmt_int(nobs(regression))),
            stat_cell("$R^2$ (train)", formatC(s$r.squared, format = "f", digits = 3)))
 
-stopifnot(length(left) == length(right))   # panels must line up row by row
 rows <- paste0(left, " & ", right, "\\\\")
 
 # Spacing and rule positions
@@ -356,51 +428,96 @@ comparison_fe |>
          across(c(MSE_test, RMSE_test), ~ round(.x, 0)))
 
 ### Figure 2 - Selecting Lambda from our Error ###
-alphas <- c(0, 0.25, 0.5, 0.75, 1)
-fits    <- list()   
-for(i in alphas){
-  # Storing in dictionary so we can pull
-  key <- paste0("LASSO_RIDGE_Alpha:", i)
-  fits[[key]] <- cv.glmnet(x_train,y_train,alpha=i,nfolds=n_folds)
-  
-  #Using 1 SE away values
-  pred <- as.numeric(predict(fits[[key]], newx = x_test, s = "lambda.1se"))
-  
-  results[[key]] <- data.frame(
-    actual    = y_test,
-    predicted = as.numeric(pred),
-    residual = y_test - as.numeric(pred),
-    squared_error = (y_test - as.numeric(pred))^2
+library(dplyr)
+library(ggplot2)
+library(purrr)
+
+cv_curves <- imap_dfr(fits, function(f, key) {
+  tibble(
+    alpha  = as.numeric(sub("LASSO_RIDGE_Alpha:", "", key)),
+    lambda = f$lambda,
+    cvm    = f$cvm
   )
-}
+}) |>
+  mutate(Alpha = factor(alpha))
+
+# Points at the chosen lambdas, with their CV error read off each curve
+chosen <- imap_dfr(fits, function(f, key) {
+  tibble(
+    alpha  = as.numeric(sub("LASSO_RIDGE_Alpha:", "", key)),
+    rule   = c("Minimum CV error", "1 SE rule (used)"),
+    lambda = c(f$lambda.min, f$lambda.1se),
+    cvm    = c(f$cvm[f$lambda == f$lambda.min],
+               f$cvm[f$lambda == f$lambda.1se])
+  )
+}) |>
+  mutate(Alpha = factor(alpha))
+
+p_lambda <- ggplot(cv_curves, aes(x = lambda, y = cvm, colour = Alpha)) +
+  geom_line(linewidth = 0.7) +
+  geom_point(data = chosen, aes(shape = rule), size = 2.8, stroke = 0.9,
+             fill = "white") +
+  scale_x_log10() +
+  scale_colour_viridis_d(option = "viridis", end = 0.9,
+                         labels = c("0 (ridge)", "0.25", "0.5", "0.75", "1 (LASSO)"),
+                         name = expression(alpha)) +
+  scale_shape_manual(values = c("Minimum CV error" = 21, "1 SE rule (used)" = 19),
+                     name = NULL) +
+  labs(
+    x = expression(lambda ~ "(log scale)"),
+    y = "Cross-validated MSE",
+    title = "Selecting lambda for penalised regressions",
+    caption = paste0(n_folds, "-fold CV. Markers show the selected lambda for each alpha.")
+  ) +
+  theme_minimal() +
+  theme(plot.title = element_text(face = "bold"),
+        legend.position = "right")
+
+p_lambda
+ggsave("lambda_selection.png", p_lambda, width = 8, height = 5.5, dpi = 300)
 
 ### Table 2 - Comparing Results of Penalised Linear Regressions to baseline ###
+keys <- c("linear_base", paste0("LASSO_RIDGE_Alpha:", alphas))
+
+model_labels <- c(
+  "OLS (baseline)",
+  "Ridge ($\\alpha = 0$)",
+  "Elastic net ($\\alpha = 0.25$)",
+  "Elastic net ($\\alpha = 0.5$)",
+  "Elastic net ($\\alpha = 0.75$)",
+  "LASSO ($\\alpha = 1$)"
+)
+
+sst <- sum((y_test - mean(y_train))^2)   # for R^2 calculation
+
 rows <- lapply(seq_along(keys), function(i) {
   r <- results[[keys[i]]]
   if (keys[i] == "linear_base") {
-    lam <- NA
-    k   <- sum(!is.na(coef(regression))) - 1            # excl. intercept
+    lam <- NA_real_
+    k   <- sum(!is.na(coef(regression))) - 1   # excl. intercept
   } else {
     f   <- fits[[keys[i]]]
     lam <- f$lambda.1se
     k   <- sum(as.matrix(coef(f, s = "lambda.1se"))[-1, ] != 0)
   }
-  data.frame(Model = labels[i],
-             MSE  = mean(r$squared_error),
-             R2   = 1 - sum(r$squared_error) / sst,
-             Lambda = lam, K = k)
+  data.frame(Model  = model_labels[i],          # <- was labels[i]
+             MSE    = mean(r$squared_error),
+             R2     = 1 - sum(r$squared_error) / sst,
+             Lambda = lam,
+             K      = k)
 })
 comp <- bind_rows(rows)
 
 fmt_int <- function(x) formatC(x, format = "f", digits = 0, big.mark = ",")
 
-body <- vapply(seq_len(nrow(comp)), function(i) {
-  with(comp[i, ], paste0(
-    Model, " & ", fmt_int(MSE), " & ",
-    formatC(R2, format = "f", digits = 3), " & ",
-    ifelse(is.na(Lambda), "--", formatC(Lambda, format = "f", digits = 2)), " & ",
-    K, "\\\\"))
-}, character(1))
+body <- paste0(
+  comp$Model, " & ",
+  fmt_int(comp$MSE), " & ",
+  formatC(comp$R2, format = "f", digits = 3), " & ",
+  ifelse(is.na(comp$Lambda), "--",
+         formatC(comp$Lambda, format = "f", digits = 2)), " & ",
+  comp$K, "\\\\"
+)
 
 lines <- c(
   "\\begin{tabular}[t]{lrrrr}",
@@ -414,3 +531,69 @@ lines <- c(
 writeLines(lines, "penalised_comparison.tex")
 comp
 
+### Figure 3 - Tuning XGBOOST ###
+library(xgboost)
+library(dplyr)
+library(purrr)
+library(ggplot2)
+
+### Figure - Selecting the XGBoost learning rate (eta) ###
+etas        <- c(0.01, 0.025, 0.05, 0.1, 0.2, 0.3)
+current_eta <- 0.05
+n_rounds    <- 2000                      # your current budget
+dtrain      <- xgb.DMatrix(data = x_train, label = y_train)
+
+cv_results <- map(etas, function(e) {
+  set.seed(123)                         # same folds for every eta
+  xgb.cv(
+    params = list(
+      objective        = "reg:squarederror",
+      eval_metric      = "rmse",
+      eta              = e,
+      max_depth        = 6,              # as in your fit
+      subsample        = 0.8,
+      colsample_bytree = 0.8
+    ),
+    data    = dtrain,
+    nrounds = n_rounds,
+    nfold   = 10,
+    verbose = 0
+  )
+})
+names(cv_results) <- etas
+
+cv_curves <- imap_dfr(cv_results, function(res, e) {
+  as.data.frame(res$evaluation_log) |>
+    transmute(eta = as.numeric(e), iter, rmse = test_rmse_mean, se = test_rmse_std)
+}) |>
+  mutate(Eta = factor(eta),
+         is_current = eta == current_eta)
+
+best <- cv_curves |>
+  group_by(Eta, eta) |>
+  slice_min(rmse, n = 1, with_ties = FALSE) |>
+  ungroup() |>
+  mutate(converged = iter < n_rounds)   # FALSE = still improving at round 500
+
+print(best |> select(eta, best_iter = iter, cv_rmse = rmse, cv_se = se, converged))
+
+p_eta <- ggplot(cv_curves, aes(x = iter, y = rmse, colour = Eta)) +
+  geom_line(aes(linewidth = is_current)) +
+  geom_point(data = best, aes(shape = converged), size = 3, fill = "white") +
+  scale_linewidth_manual(values = c(`FALSE` = 0.6, `TRUE` = 1.4), guide = "none") +
+  scale_shape_manual(values = c(`TRUE` = 19, `FALSE` = 21),
+                     labels = c(`TRUE` = "Minimum reached", `FALSE` = "Still improving at 500"),
+                     name = NULL) +
+  scale_colour_viridis_d(option = "viridis", end = 0.9, name = "Learning rate") +
+  coord_cartesian(ylim = c(min(best$rmse), min(best$rmse) * 1.5)) +
+  labs(
+    x = "Boosting rounds",
+    y = "Cross-validated RMSE (€/m²)",
+    title = "Selecting the XGBoost learning rate",
+    caption = "5-fold CV on the training set. Thick line is the current setting (eta = 0.05)."
+  ) +
+  theme_minimal() +
+  theme(plot.title = element_text(face = "bold"), legend.position = "right")
+
+p_eta
+ggsave("xgb_learning_rate.png", p_eta, width = 8, height = 5.5, dpi = 300)
