@@ -64,7 +64,8 @@ bcn <- local({
       ROOMNUMBER <= 10,
       BATHNUMBER >= 1,
       BATHNUMBER <= 6,
-      !(ROOMNUMBER == 0 & ISSTUDIO == 0) # 0 bedrooms but not a studio
+      !(ROOMNUMBER == 0 & ISSTUDIO == 0), # 0 bedrooms but not a studio
+      PARKINGSPACEPRICE < PRICE # parking space cannot be more expensive than apartment
     )
   
   obs <- obs |>
