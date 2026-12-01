@@ -309,7 +309,17 @@ bcn <- local({
   
   na_counts <- colSums(is.na(bcn))
   na_counts[na_counts > 0] # only CONSTRUCTIONYEAR still has NAs
+
+  # 10. Sample splitting ------------------------------------------------------
+  # Split the data 80/20
+  set.seed(123) # already set in config as well
+
+  n <- nrow(bcn)
+  n_train <- floor(0.8 * n)
   
-  # write_csv(bcn, "barcelona_listings.csv")
-  bcn
+  bcn$is_train <- sample(c(rep(1L, n_train), rep(0L, n - n_train)))
+  table(bcn$is_train)
+  
+  write_csv(bcn, "data/barcelona_listings.csv")
+
 })
