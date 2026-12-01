@@ -15,37 +15,21 @@ training_split <- 0.8 #Share of data to be used on training
 n_folds <- 10 # For LASSO/RIDGE
 results <- list() # Will return list
 
-# Getting polygons to support identifying neighbourhood fixed effects
-bcn_polys <- idealista18::Barcelona_Polygons |>
-  st_transform(st_crs(Barcelona_Sale)) |>      # match the CRS of the sales points
-  select(NEIGHBOURHOOD = LOCATIONNAME) 
-
 # Using Viktor's cleaned data
-
 df <- read.csv("/Users/thomaswalker/Downloads/house-price-prediction-main/data/barcelona_listings.csv")
 
 # Splitting and leakage control
 df <- df %>% mutate(row_id = row_number()) %>%  #Adding row id for sample select
-  select(-PRICE,-CONSTRUCTIONYEAR, -FLOORCLEAN) %>% 
-  filter(CONSTRUCTEDAREA<500, CONSTRUCTEDAREA>20) #CONSTRAINING SIZES
+  select(-PRICE,-CONSTRUCTIONYEAR) 
 
+# Experimental splitting
 ids      <- unique(df$ASSETID)
 test_ids <- sample(ids, round((1 - training_split) * length(ids)))
 test     <- df |> filter(ASSETID %in% test_ids)
 train    <- df |> filter(!ASSETID %in% test_ids)
 
-df <- df |>
-  st_as_sf(coords = c("LONGITUDE", "LATITUDE"), crs = 4326, remove = FALSE) |>
-  st_transform(st_crs(bcn_polys)) |>
-  st_join(bcn_polys, join = st_within) |>
-  st_drop_geometry() 
+df <- df |> select(-ASSETID)   # drop ASSETID
 
-n_unmatched <- sum(is.na(df$NEIGHBOURHOOD))
-cat("Listings not matched to a neighbourhood:", n_unmatched,
-    sprintf("(%.2f%% of %s)\n", 100 * n_unmatched / nrow(df),
-            format(nrow(df), big.mark = ",")))
-
-df <- df |> filter(!is.na(NEIGHBOURHOOD)) |> select(-ASSETID)   # drop unmatched listings
 # Quick skimr readout on the filtered data
 df %>% skim()
 
