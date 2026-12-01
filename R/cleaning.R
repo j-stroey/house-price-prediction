@@ -268,23 +268,12 @@ bcn <- local({
       LOCATIONNAME = neighborhoods$LOCATIONNAME[nearest]
     )
   
-  # 8. Impute missing floors ------------------------------------------------
+  # 8. Find missings to impute later -----------------------------------------
   
-  # Missing FLOORCLEAN is replaced by the median floor of listings in
-  # buildings with the same number of floors (CADMAXBUILDINGFLOOR).
-  # FLOOR_IMPUTED flags which values were filled in.
+  # Flag missing floors before creating FLOOR_TYPE
   bcn <- bcn |>
-    group_by(CADMAXBUILDINGFLOOR) |>
-    mutate(
-      FLOOR_IMPUTED = as.integer(is.na(FLOORCLEAN)),
-      FLOORCLEAN = if_else(
-        is.na(FLOORCLEAN),
-        round(median(FLOORCLEAN, na.rm = TRUE)),
-        FLOORCLEAN
-      )
-    ) |>
-    ungroup()
-  
+    mutate(FLOOR_IMPUTED = as.integer(is.na(FLOORCLEAN)))
+
   # Floor type as a factor, to compare with FLOORCLEAN in regressions.
   # Order of the rules matters for the few listings that fit more than one:
   # an observed basement/ground floor beats the top-floor flag, and the
@@ -304,11 +293,6 @@ bcn <- local({
         levels = c("above_ground", "basement", "ground", "top", "missing")
       )
     )
-  
-  # 9. Check ----------------------------------------------------------------
-  
-  na_counts <- colSums(is.na(bcn))
-  na_counts[na_counts > 0] # only CONSTRUCTIONYEAR still has NAs
 
   # 10. Sample splitting ------------------------------------------------------
   # Split the data 80/20
@@ -319,6 +303,29 @@ bcn <- local({
   
   bcn$is_train <- sample(c(rep(1L, n_train), rep(0L, n - n_train)))
   table(bcn$is_train)
+  
+  # 11. Imputation -------------------------------------------
+  train <- bcn |> filter(is_train == 1L)
+
+  floor_medians <- train |>
+    group_by(CADMAXBUILDINGFLOOR) |>
+    summarise(
+      floor_median = round(median(FLOORCLEAN, na.rm = TRUE)),
+      .groups = "drop"
+    )
+
+  overall_floor_median <- round(median(train$FLOORCLEAN, na.rm = TRUE))
+
+  bcn <- bcn |>
+    left_join(floor_medians, by = "CADMAXBUILDINGFLOOR") |>
+    mutate(
+      FLOORCLEAN = coalesce(FLOORCLEAN, floor_median, overall_floor_median)
+    ) |>
+    select(-floor_median)
+
+  # 12. Write data -------------------------------------------
+  na_counts <- colSums(is.na(bcn))
+  na_counts[na_counts > 0] # only CONSTRUCTIONYEAR still has NAs
   
   write_csv(bcn, "data/barcelona_listings.csv")
 
