@@ -1,7 +1,7 @@
-#source("R/config.r")
-set.seed(123)
+source("R/config.r")
 devtools::install_github("paezha/idealista18")
 
+library(readr)
 library(dplyr) 
 library(ggplot2) 
 library(idealista18) 
@@ -9,35 +9,26 @@ library(sf)
 library(skimr) 
 library(glmnet)
 library(xgboost)
+library(here)
+library(kableExtra)
 
 # Parameters
 training_split <- 0.8 #Share of data to be used on training
 n_folds <- 10 # For LASSO/RIDGE
 results <- list() # Will return list
 
-# Using Viktor's cleaned data
-df <- read.csv("/Users/thomaswalker/Downloads/house-price-prediction-main/data/barcelona_listings.csv")
+# Using Viktor's cleaned data from the csv
+df <- read_csv(here("data", "barcelona_listings.csv"))
 
-# Splitting and leakage control
+# Splitting and removing aggregate
 df <- df %>% mutate(row_id = row_number()) %>%  #Adding row id for sample select
-  select(-PRICE,-CONSTRUCTIONYEAR) 
+  select(-PRICE,-CONSTRUCTIONYEAR, -ASSETID) 
 
-# Experimental splitting
-ids      <- unique(df$ASSETID)
-test_ids <- sample(ids, round((1 - training_split) * length(ids)))
-test     <- df |> filter(ASSETID %in% test_ids)
-train    <- df |> filter(!ASSETID %in% test_ids)
-
-df <- df |> select(-ASSETID)   # drop ASSETID
+train <- df |> filter(is_train==1)
+test  <- df |> filter(is_train==0)
 
 # Quick skimr readout on the filtered data
 df %>% skim()
-
-# Splitting the data into testing and training
-train <- df |> slice_sample(prop = training_split)
-test  <- anti_join(df, train, by = "row_id")
-train <- select(train, -row_id)
-test  <- select(test, -row_id)
 
 # Prepping X to be in matrices form
 x_train <- model.matrix(UNITPRICE~.,data=train)[,-1]
@@ -65,20 +56,9 @@ results[["linear_base"]] <- data.frame(
   squared_error = (y_test - as.numeric(predict_lm))^2
 )
 
-## Using a log transformation of price ##
-regression_log <- lm(log(UNITPRICE) ~ . , data = train)
-# Transforming back to euros so we can compare
-predict_lm_log <- exp(predict(regression_log,test))
-
-results[["log"]] <- data.frame(
-  actual    = y_test,
-  predicted = as.numeric(predict_lm_log),
-  residual = y_test - as.numeric(predict_lm_log),
-  squared_error = (y_test - as.numeric(predict_lm_log))^2
-)
-
 #### LASSO/RIDGE ####  - FOR LASSO WE CAN INTRODUCE ALL INTERACTIONS
 # Alpha = 0 is ridge, 1 LASSO
+
 alphas <- c(0, 0.25, 0.5, 0.75, 1)
 fits    <- list()   
 for(i in alphas){
@@ -97,16 +77,13 @@ for(i in alphas){
   )
 }
 
-# Trying gboosting on raw price
-library(xgboost)
-library(dplyr)
-
+#### XGboosting #### 
 dtrain  <- xgb.DMatrix(as.matrix(x_train), label = y_train)
 folds   <- split(sample(nrow(x_train)), rep(1:n_folds, length.out = nrow(x_train)))
 nthread <- max(1, parallel::detectCores() - 1)
 
 # ---- 1. Random search (fixed eta for speed) ---------------------------------
-n_iter <- 40
+n_iter <- 5
 search <- tibble(
   max_depth        = sample(3:9, n_iter, replace = TRUE),
   min_child_weight = round(2^runif(n_iter, 0, 6)),       # 1 to 64
@@ -161,7 +138,6 @@ results[["xgb"]] <- data.frame(
   predicted = predict(xgb_fit, as.matrix(x_test))
 ) |> mutate(residual = actual - predicted, squared_error = residual^2)
 
-
 # Comparing results
 results_all <- bind_rows(results, .id = "key")
 
@@ -179,10 +155,6 @@ comparison_all <- results_all |>
 comparison_all
 
 #### Exploratory data Analysis: Figure 1 - Table of Summary Statistics ###
-library(dplyr)
-library(tidyr)
-library(kableExtra)
-
 vars <- c("UNITPRICE", "CONSTRUCTEDAREA", "ROOMNUMBER", "BATHNUMBER",
           "HASTERRACE", "LONGITUDE", "LATITUDE", "CADCONSTRUCTIONYEAR")
 
@@ -514,70 +486,3 @@ lines <- c(
 )
 writeLines(lines, "penalised_comparison.tex")
 comp
-
-### Figure 3 - Tuning XGBOOST ###
-library(xgboost)
-library(dplyr)
-library(purrr)
-library(ggplot2)
-
-### Figure - Selecting the XGBoost learning rate (eta) ###
-etas        <- c(0.01, 0.025, 0.05, 0.1, 0.2, 0.3)
-current_eta <- 0.05
-n_rounds    <- 2000                      # your current budget
-dtrain      <- xgb.DMatrix(data = x_train, label = y_train)
-
-cv_results <- map(etas, function(e) {
-  set.seed(123)                         # same folds for every eta
-  xgb.cv(
-    params = list(
-      objective        = "reg:squarederror",
-      eval_metric      = "rmse",
-      eta              = e,
-      max_depth        = 6,              # as in your fit
-      subsample        = 0.8,
-      colsample_bytree = 0.8
-    ),
-    data    = dtrain,
-    nrounds = n_rounds,
-    nfold   = 10,
-    verbose = 0
-  )
-})
-names(cv_results) <- etas
-
-cv_curves <- imap_dfr(cv_results, function(res, e) {
-  as.data.frame(res$evaluation_log) |>
-    transmute(eta = as.numeric(e), iter, rmse = test_rmse_mean, se = test_rmse_std)
-}) |>
-  mutate(Eta = factor(eta),
-         is_current = eta == current_eta)
-
-best <- cv_curves |>
-  group_by(Eta, eta) |>
-  slice_min(rmse, n = 1, with_ties = FALSE) |>
-  ungroup() |>
-  mutate(converged = iter < n_rounds)   # FALSE = still improving at round 500
-
-print(best |> select(eta, best_iter = iter, cv_rmse = rmse, cv_se = se, converged))
-
-p_eta <- ggplot(cv_curves, aes(x = iter, y = rmse, colour = Eta)) +
-  geom_line(aes(linewidth = is_current)) +
-  geom_point(data = best, aes(shape = converged), size = 3, fill = "white") +
-  scale_linewidth_manual(values = c(`FALSE` = 0.6, `TRUE` = 1.4), guide = "none") +
-  scale_shape_manual(values = c(`TRUE` = 19, `FALSE` = 21),
-                     labels = c(`TRUE` = "Minimum reached", `FALSE` = "Still improving at 500"),
-                     name = NULL) +
-  scale_colour_viridis_d(option = "viridis", end = 0.9, name = "Learning rate") +
-  coord_cartesian(ylim = c(min(best$rmse), min(best$rmse) * 1.5)) +
-  labs(
-    x = "Boosting rounds",
-    y = "Cross-validated RMSE (€/m²)",
-    title = "Selecting the XGBoost learning rate",
-    caption = "5-fold CV on the training set. Thick line is the current setting (eta = 0.05)."
-  ) +
-  theme_minimal() +
-  theme(plot.title = element_text(face = "bold"), legend.position = "right")
-
-p_eta
-ggsave("xgb_learning_rate.png", p_eta, width = 8, height = 5.5, dpi = 300)
