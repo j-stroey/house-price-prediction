@@ -22,9 +22,9 @@ exclude_cols <- c(
   "PRICE", "ASSETID", "NEWID", "LOCATIONID", "is_train",
   "SPATIAL_GROUP", "PRICE_GROUP", "N_DUPLICATES", "X", "Y",
   "CONSTRUCTIONYEAR", "BUILTTYPEID_1", "BUILTTYPEID_2", "BUILTTYPEID_3",
-  "FLOORIMPUTED", "FLOOR_IMPUTED"
+  "FLOORIMPUTED", "FLOOR_IMPUTED", "PERIOD"
 )
-categorical_codes <- c("PERIOD", "AMENITYID", "FLATLOCATIONID", "CADASTRALQUALITYID")
+categorical_codes <- c("AMENITYID", "FLATLOCATIONID", "CADASTRALQUALITYID")
 neighborhood <- "LOCATIONNAME"
 full_sample_label <- paste0("Full cleaned sample (n = ", nrow(df), ")")
 train_sample_label <- paste0("Training sample only (n = ", nrow(train), ")")
