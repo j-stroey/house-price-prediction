@@ -38,3 +38,43 @@ ggplot2::theme_set(
       panel.grid.minor = ggplot2::element_blank()
     )
 )
+
+
+# Variables:
+
+target <- c("UNITPRICE")
+cont_predictors <- c(
+  "CONSTRUCTEDAREA", 
+  "ROOMNUMBER", 
+  "BATHNUMBER",
+  "CADCONSTRUCTIONYEAR",
+  "CADMAXBUILDINGFLOOR",
+  "CADDWELLINGCOUNT",
+  "DISTANCE_TO_CITY_CENTER",
+  "DISTANCE_TO_METRO",
+  "DISTANCE_TO_DIAGONAL",
+  "LATITUDE", "LONGITUDE"
+)
+cat_predictors <- c(
+  "AMENITYID", # kitchen, kitchen-furniture, none
+  "FLATLOCATION_ID", # View to court or street, or unknown
+  "CONDITION", # good, to-restore, new (comes from real estate agents)
+  "NEIGHBORHOOD", # 69 categories (will be condensed to 53 before random forest)
+  "FLOORTYPE", # 
+  "HASTERRACE", 
+  "HASLIFT",
+  "HASDOORMAN",
+  "HASAIRCONDITIONING",
+  "HASPARKINGSPACE",
+  "HASBOXROOM",
+  "HASGARDEN",
+  "HASWARDROBE",
+  "HASSWIMMINGPOOL",
+  "ISDUPLEX", "ISSTUDIO",
+  "CADASTRALQUALITYID",
+  "HASNORTHORIENTATION", "HASSOUTHORIENTATION", "HASEASTORIENTATION", "HASWESTORIENTATION"
+  )
+
+length(cat_predictors) + length(cont_predictors)
+
+exclude_from_models <- c("ASSETID", "LOCATION_ID", "NEWID", "PERIOD", "PRICE", "PARKINGSPACEPRICE", "ISINTOPFLOOR", "CONSTRUCTIONYEAR", "FLOORCLEAN", "BUILTTYPEID_1", "BUILTTYPEID_2", "BUILTTYPEID_3", "X", "Y", "SPATIAL_GROUP", "PRICE_GROUP", "N_DUPLICATES", "is_train", "FLOOR_IMPUTED")
