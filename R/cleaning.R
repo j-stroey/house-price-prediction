@@ -124,7 +124,7 @@ bcn <- local({
   # TRUE if the price range is too large to come from masking alone.
   # Prices are rounded to 1,000, so the highest price may have been rounded
   # up by 500 and the lowest rounded down by 500
-  price_range_too_large <- function(price, max_pct = 0.05) {
+  price_range_too_large <- function(price, max_pct = 1) {
     highest <- max(price) - 500
     lowest <- min(price) + 500
     (highest - lowest) / lowest > max_pct
@@ -325,6 +325,11 @@ bcn <- local({
     select(-floor_median)
 
   # 12. Write data -------------------------------------------
+  
+  # Drop unnecessary variables:
+  bcn |> 
+    select(-ASSETID, -LOCATIONID, -NEWID, -PERIOD, -PARKINGSPACEPRICE, -ISINTOPFLOOR, -CONSTRUCTIONYEAR, -FLOORCLEAN, -BUILTTYPEID_1, -BUILTTYPEID_2, -BUILTTYPEID_3, -X, -Y, -SPATIAL_GROUP, -PRICE_GROUP, -N_DUPLICATES, -FLOOR_IMPUTED)
+  
   na_counts <- colSums(is.na(bcn))
   na_counts[na_counts > 0] # only CONSTRUCTIONYEAR still has NAs
   
