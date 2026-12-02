@@ -75,6 +75,6 @@ cat_predictors <- c(
   "HASNORTHORIENTATION", "HASSOUTHORIENTATION", "HASEASTORIENTATION", "HASWESTORIENTATION"
   )
 
-length(cat_predictors) + length(cont_predictors)
+predictors <- c(cat_predictors, cont_predictors)
 
 exclude_from_models <- c("ASSETID", "LOCATION_ID", "NEWID", "PERIOD", "PRICE", "PARKINGSPACEPRICE", "ISINTOPFLOOR", "CONSTRUCTIONYEAR", "FLOORCLEAN", "BUILTTYPEID_1", "BUILTTYPEID_2", "BUILTTYPEID_3", "X", "Y", "SPATIAL_GROUP", "PRICE_GROUP", "N_DUPLICATES", "is_train", "FLOOR_IMPUTED")
