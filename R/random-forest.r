@@ -1,4 +1,4 @@
-# Random forest for total asking price in Barcelona
+# Random forest for asking price per square metre in Barcelona
 source("R/config.r")
 
 #listings <- sf::st_drop_geometry(idealista18::Barcelona_Sale)
@@ -6,23 +6,6 @@ source("R/config.r")
 # 1: load in clean data set and define variables:
 data <- import("data/barcelona_listings.csv")
 
-data |> glimpse()
-
-predictors <- c(
-  "CONSTRUCTEDAREA", "ROOMNUMBER", "BATHNUMBER", "HASTERRACE", "HASLIFT", "HASAIRCONDITIONING", "HASPARKINGSPACE", "PARKINGSPACEPRICE", "HASNORTHORIENTATION", "HASSOUTHORIENTATION", "HASEASTORIENTATION", "HASWESTORIENTATION", "HASBOXROOM", "HASWARDROBE", "HASSWIMMINGPOOL", "HASDOORMAN", "HASGARDEN", "ISDUPLEX","ISSTUDIO", "ISINTOPFLOOR", "FLOORCLEAN", "CADCONSTRUCTIONYEAR", "CADMAXBUILDINGFLOOR","CADDWELLINGCOUNT", "CADASTRALQUALITYID", "BUILTTYPEID_1", "BUILTTYPEID_2","BUILTTYPEID_3", "DISTANCE_TO_CITY_CENTER", "DISTANCE_TO_METRO", "DISTANCE_TO_DIAGONAL", "LONGITUDE", "LATITUDE", "LOCATIONNAME"
-)
-
-target <- "UNITPRICE"
-
-# Recoding categorical variables to factors:
-data <- data |> 
-  mutate(
-    LOCATIONNAME = factor(LOCATIONNAME),
-    CADASTRALQUALITYID = factor(CADASTRALQUALITYID)
-  )
-
-data |> distinct(LOCATIONNAME)
-      
 # Making sure there are no more missings:
 if(nrow(data) != nrow(na.omit(data[, c(target, predictors)]))){
   stop("Missing values were dropped.. this should not happen here!")}
@@ -31,6 +14,22 @@ if(nrow(data) != nrow(na.omit(data[, c(target, predictors)]))){
 train <- data |> filter(is_train==1)
 test <- data |> filter(is_train==0)
 
+# Keep at most 53 neighborhood levels for randomForest.
+# Use training frequencies so the test set does not affect the grouping.
+neighborhood_counts <- sort(table(as.character(train$NEIGHBORHOOD)), decreasing = TRUE)
+if (length(neighborhood_counts) > 53L) {
+  kept_neighborhoods <- names(neighborhood_counts)[seq_len(52L)]
+  train$NEIGHBORHOOD <- ifelse(
+    train$NEIGHBORHOOD %in% kept_neighborhoods, as.character(train$NEIGHBORHOOD), "Other"
+  )
+  test$NEIGHBORHOOD <- ifelse(
+    test$NEIGHBORHOOD %in% kept_neighborhoods, as.character(test$NEIGHBORHOOD), "Other"
+  )
+}
+
+train <- train |> mutate(across(all_of(cat_predictors), factor))
+test <- test |> mutate(across(all_of(cat_predictors), factor))
+
 X_train <- train[, predictors]
 y_train <- train[[target]]
 X_test <- test[, predictors]
@@ -38,16 +37,16 @@ y_test <- test[[target]]
 
 # 3. Hyperparameter tuning, based on OOB:
 length(predictors)
-
+tuning
 tuning <- expand.grid(
-  mtry = c(12, 16, 22, 26, 30, 34),
+  mtry = c(16, 20, 22, 24, 26, 28, 32),
   nodesize = c(5, 10, 15, 20)
 )
 tuning$oob_rmse <- NA_real_
 tuning$oob_mse <- NA_real_
 
 # Setting n trees and storage for MSE vectors for all trees:
-n_trees = 100
+n_trees = 1
 rmse_by_tree <- matrix(
   NA_real_,
   nrow = n_trees,
@@ -88,7 +87,7 @@ p_hyperparams <- ggplot(
   labs(
     title = "**Random forest:** hyperparameter search",
     x = "Predictors considered at each split",
-    y = "Out-of-bag RMSE (€)",
+    y = "Out-of-bag RMSE (€/m²)",
     colour = "Node size"
   )
 
@@ -104,9 +103,10 @@ p_forest_size <- ggplot(
   labs(
     title = "forest size",
     x = "Number of trees",
-    y = "Mean OOB RMSE (€)"
+    y = "Mean OOB RMSE (€/m²)"
   )
 p_hyperparams
+
 # Combine plots 
 p_combined <- patchwork::wrap_plots(
   p_hyperparams + labs(caption = NULL),
@@ -161,3 +161,6 @@ p_importance <- ggplot(
   )
 
 print(p_importance)
+
+
+

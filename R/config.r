@@ -24,9 +24,9 @@ jonas_colors <- c(
 
 # Default theme for all ggplots in this session
 ggplot2::theme_set(
-  ggplot2::theme_bw(base_size = 12, base_family = "mono") +
+  ggplot2::theme_bw(base_size = 12, base_family = "serif") +
     ggplot2::theme(
-      plot.title = ggtext::element_markdown(family = "mono", face = "plain"),
+      plot.title = ggtext::element_markdown(family = "serif", face = "plain"),
       plot.subtitle = ggtext::element_markdown(),
       plot.caption = ggtext::element_markdown(),
       plot.title.position = "plot",
