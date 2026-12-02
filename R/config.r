@@ -56,10 +56,10 @@ cont_predictors <- c(
 )
 cat_predictors <- c(
   "AMENITYID", # kitchen, kitchen-furniture, none
-  "FLATLOCATION_ID", # View to court or street, or unknown
+  "FLATLOCATIONID", # View to court or street, or unknown
   "CONDITION", # good, to-restore, new (comes from real estate agents)
   "NEIGHBORHOOD", # 69 categories (will be condensed to 53 before random forest)
-  "FLOORTYPE", # 
+  "FLOOR_TYPE", # 
   "HASTERRACE", 
   "HASLIFT",
   "HASDOORMAN",

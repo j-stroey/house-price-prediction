@@ -124,7 +124,7 @@ bcn <- local({
   # TRUE if the price range is too large to come from masking alone.
   # Prices are rounded to 1,000, so the highest price may have been rounded
   # up by 500 and the lowest rounded down by 500
-  price_range_too_large <- function(price, max_pct = 1) {
+  price_range_too_large <- function(price, max_pct = 2) {
     highest <- max(price) - 500
     lowest <- min(price) + 500
     (highest - lowest) / lowest > max_pct
@@ -334,5 +334,5 @@ bcn <- local({
   na_counts[na_counts > 0] # only CONSTRUCTIONYEAR still has NAs
   
   write_csv(bcn, "data/barcelona_listings.csv")
-bcn |> glimpse()
+  bcn |> glimpse()
 })
