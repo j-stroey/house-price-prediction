@@ -266,7 +266,7 @@ bcn <- local({
   bcn <- bcn |>
     mutate(
       LOCATIONID = neighborhoods$LOCATIONID[nearest],
-      LOCATIONNAME = neighborhoods$LOCATIONNAME[nearest]
+      NEIGHBORHOOD = neighborhoods$LOCATIONNAME[nearest]
     )
   
   # 8. Find missings to impute later -----------------------------------------
