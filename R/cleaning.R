@@ -327,12 +327,12 @@ bcn <- local({
   # 12. Write data -------------------------------------------
   
   # Drop unnecessary variables:
-  bcn |> 
+  bcn <- bcn |> 
     select(-ASSETID, -LOCATIONID, -NEWID, -PERIOD, -PARKINGSPACEPRICE, -ISINTOPFLOOR, -CONSTRUCTIONYEAR, -FLOORCLEAN, -BUILTTYPEID_1, -BUILTTYPEID_2, -BUILTTYPEID_3, -X, -Y, -SPATIAL_GROUP, -PRICE_GROUP, -N_DUPLICATES, -FLOOR_IMPUTED)
   
   na_counts <- colSums(is.na(bcn))
   na_counts[na_counts > 0] # only CONSTRUCTIONYEAR still has NAs
   
   write_csv(bcn, "data/barcelona_listings.csv")
-
+bcn |> glimpse()
 })

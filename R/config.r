@@ -41,7 +41,6 @@ ggplot2::theme_set(
 
 
 # Variables:
-
 target <- c("UNITPRICE")
 cont_predictors <- c(
   "CONSTRUCTEDAREA", 
@@ -77,4 +76,4 @@ cat_predictors <- c(
 
 predictors <- c(cat_predictors, cont_predictors)
 
-exclude_from_models <- c("ASSETID", "LOCATION_ID", "NEWID", "PERIOD", "PRICE", "PARKINGSPACEPRICE", "ISINTOPFLOOR", "CONSTRUCTIONYEAR", "FLOORCLEAN", "BUILTTYPEID_1", "BUILTTYPEID_2", "BUILTTYPEID_3", "X", "Y", "SPATIAL_GROUP", "PRICE_GROUP", "N_DUPLICATES", "is_train", "FLOOR_IMPUTED")
+exclude_from_models <- c("is_train", "PRICE")
