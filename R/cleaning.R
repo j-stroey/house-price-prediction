@@ -120,78 +120,22 @@ bcn <- local({
     clusters <- hclust(distances, method = "complete")
     cutree(clusters, h = max_metres) - 1
   }
-  
-  # TRUE if the price range is too large to come from masking alone.
-  # Prices are rounded to 1,000, so the highest price may have been rounded
-  # up by 500 and the lowest rounded down by 500
-  price_range_too_large <- function(price, max_pct = 2) {
-    highest <- max(price) - 500
-    lowest <- min(price) + 500
-    (highest - lowest) / lowest > max_pct
-  }
-  
-  # Assign each listing to the lowest-price or the highest-price listing,
-  # whichever is closer in price. If exactly in between, assign it to the
-  # one that is closer in metres. If that is also a tie, assign it to the
-  # lowest-price side. Returns TRUE for the low side, FALSE for the high side.
-  closer_to_low_price <- function(price, x, y) {
-    is_low_anchor <- price == min(price)
-    is_high_anchor <- price == max(price)
-    
-    gap_to_low <- price - min(price)
-    gap_to_high <- max(price) - price
-    
-    # distance in metres to the nearest low / high anchor listing
-    metres_to_low <- map_dbl(seq_along(price), \(i) {
-      min(sqrt((x[i] - x[is_low_anchor])^2 + (y[i] - y[is_low_anchor])^2))
-    })
-    metres_to_high <- map_dbl(seq_along(price), \(i) {
-      min(sqrt((x[i] - x[is_high_anchor])^2 + (y[i] - y[is_high_anchor])^2))
-    })
-    
-    case_when(
-      gap_to_low < gap_to_high ~ TRUE,
-      gap_to_low > gap_to_high ~ FALSE,
-      metres_to_low <= metres_to_high ~ TRUE, # tie in metres goes low
-      .default = FALSE
-    )
-  }
-  
-  # Split listings by price, repeating until no subgroup has a price range
-  # that is too large. Returns 0, 1, 2, ... ordered from lowest to highest
-  # price.
-  split_by_price <- function(price, x, y) {
-    if (length(price) == 1 || !price_range_too_large(price)) {
-      return(rep(0, length(price)))
-    }
-    
-    is_low <- closer_to_low_price(price, x, y)
-    
-    groups <- numeric(length(price))
-    groups[is_low] <- split_by_price(price[is_low], x[is_low], y[is_low])
-    groups[!is_low] <- split_by_price(price[!is_low], x[!is_low], y[!is_low]) +
-      max(groups[is_low]) + 1
-    groups
-  }
-  
+
   # 5b. Split and collapse --------------------------------------------------
   
   # Within each group of duplicates:
   # 1. split by location (SPATIAL_GROUP)
-  # 2. split each location subgroup by price (PRICE_GROUP)
-  # 3. collapse each final subgroup into one row:
+  # 2. collapse each final subgroup into one row:
   #    - masked variables are replaced by their subgroup average
-  #    - UNITPRICE is recalculated only for collapsed rows
   #    - rows without duplicates (N_DUPLICATES == 0) keep their original values
   bcn <- bcn |>
     group_by(across(all_of(comparison_vars))) |>
     mutate(SPATIAL_GROUP = split_by_distance(X, Y)) |>
     group_by(SPATIAL_GROUP, .add = TRUE) |>
-    mutate(PRICE_GROUP = split_by_price(PRICE, X, Y)) |>
-    group_by(PRICE_GROUP, .add = TRUE) |>
     mutate(
       N_DUPLICATES = n() - 1,
       PRICE = mean(PRICE),
+      UNITPRICE = mean(UNITPRICE),
       LONGITUDE = mean(LONGITUDE),
       LATITUDE = mean(LATITUDE),
       X = mean(X),
@@ -201,14 +145,7 @@ bcn <- local({
       DISTANCE_TO_DIAGONAL = mean(DISTANCE_TO_DIAGONAL)
     ) |>
     slice(1) |>
-    ungroup() |>
-    mutate(
-      UNITPRICE = if_else(
-        N_DUPLICATES > 0,
-        PRICE / CONSTRUCTEDAREA,
-        UNITPRICE
-      )
-    )
+    ungroup()
   
   obs <- obs |>
     add_row(
@@ -225,7 +162,6 @@ bcn <- local({
   
   bcn <- bcn |>
     mutate(
-      PERIOD = factor(PERIOD),
       AMENITYID = factor(
         AMENITYID,
         levels = 1:3,
@@ -244,9 +180,6 @@ bcn <- local({
       ),
       CONDITION = factor(CONDITION, levels = c("good", "to_restore", "new"))
     )
-  
-  bcn <- bcn |>
-    rowid_to_column("NEWID")
   
   # 7. Assign neighborhoods -------------------------------------------------
   
@@ -270,10 +203,6 @@ bcn <- local({
     )
   
   # 8. Find missings to impute later -----------------------------------------
-  
-  # Flag missing floors before creating FLOOR_TYPE
-  bcn <- bcn |>
-    mutate(FLOOR_IMPUTED = as.integer(is.na(FLOORCLEAN)))
 
   # Floor type as a factor, to compare with FLOORCLEAN in regressions.
   # Order of the rules matters for the few listings that fit more than one:
@@ -283,10 +212,10 @@ bcn <- local({
   bcn <- bcn |>
     mutate(
       FLOOR_TYPE = case_when(
-        FLOOR_IMPUTED == 0 & FLOORCLEAN == -1 ~ "basement",
-        FLOOR_IMPUTED == 0 & FLOORCLEAN == 0 ~ "ground",
+        FLOORCLEAN == -1 ~ "basement",
+        FLOORCLEAN == 0 ~ "ground",
         ISINTOPFLOOR == 1 ~ "top",
-        FLOOR_IMPUTED == 1 ~ "missing",
+        is.na(FLOORCLEAN) ~ "missing",
         .default = "above_ground"
       ),
       FLOOR_TYPE = factor(
@@ -301,38 +230,23 @@ bcn <- local({
 
   n <- nrow(bcn)
   n_train <- floor(0.8 * n)
-  
+
   bcn$is_train <- sample(c(rep(1L, n_train), rep(0L, n - n_train)))
   table(bcn$is_train)
-  
-  # 11. Imputation -------------------------------------------
-  train <- bcn |> filter(is_train == 1L)
 
-  floor_medians <- train |>
-    group_by(CADMAXBUILDINGFLOOR) |>
-    summarise(
-      floor_median = round(median(FLOORCLEAN, na.rm = TRUE)),
-      .groups = "drop"
+  # 11. Write data ------------------------------------------------------------
+
+  # Drop unnecessary variables:
+  bcn <- bcn |>
+    select(
+      -ASSETID, -LOCATIONID, -PERIOD, -PARKINGSPACEPRICE, -ISINTOPFLOOR,
+      -CONSTRUCTIONYEAR, -FLOORCLEAN, -BUILTTYPEID_1, -BUILTTYPEID_2,
+      -BUILTTYPEID_3, -X, -Y, -SPATIAL_GROUP, -N_DUPLICATES
     )
 
-  overall_floor_median <- round(median(train$FLOORCLEAN, na.rm = TRUE))
-
-  bcn <- bcn |>
-    left_join(floor_medians, by = "CADMAXBUILDINGFLOOR") |>
-    mutate(
-      FLOORCLEAN = coalesce(FLOORCLEAN, floor_median, overall_floor_median)
-    ) |>
-    select(-floor_median)
-
-  # 12. Write data -------------------------------------------
-  
-  # Drop unnecessary variables:
-  bcn <- bcn |> 
-    select(-ASSETID, -LOCATIONID, -NEWID, -PERIOD, -PARKINGSPACEPRICE, -ISINTOPFLOOR, -CONSTRUCTIONYEAR, -FLOORCLEAN, -BUILTTYPEID_1, -BUILTTYPEID_2, -BUILTTYPEID_3, -X, -Y, -SPATIAL_GROUP, -PRICE_GROUP, -N_DUPLICATES, -FLOOR_IMPUTED)
-  
   na_counts <- colSums(is.na(bcn))
   na_counts[na_counts > 0] # only CONSTRUCTIONYEAR still has NAs
-  
+
   write_csv(bcn, "data/barcelona_listings.csv")
-  bcn |> glimpse()
+  bcn
 })
