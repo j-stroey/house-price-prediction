@@ -11,42 +11,77 @@ library(glmnet)
 library(xgboost)
 library(here)
 library(kableExtra)
+library(DiagrammeR)
 
 # Parameters
-training_split <- 0.8 #Share of data to be used on training
 n_folds <- 10 # For LASSO/RIDGE
-results <- list() # Will return list
+results <- list() # Will return list of results across models
 
-# Using Viktor's cleaned data from the csv
-df <- read_csv(here("data", "barcelona_listings.csv"))
-
-# Splitting and removing aggregate
-df <- df %>% mutate(row_id = row_number()) %>%  #Adding row id for sample select
-  select(-PRICE,-CONSTRUCTIONYEAR, -ASSETID) 
+# Using Viktor's cleaned data from the csv, making categoricals
+df <- read_csv(here("data", "barcelona_listings.csv"))%>% 
+  mutate(across(all_of(cat_predictors), as.factor))
 
 train <- df |> filter(is_train==1)
 test  <- df |> filter(is_train==0)
 
+# Standardise coordinates using TRAINING data only
+lat_mean <- mean(train$LATITUDE, na.rm = TRUE)
+lon_mean <- mean(train$LONGITUDE, na.rm = TRUE)
+
+lat_sd <- sd(train$LATITUDE, na.rm = TRUE)
+lon_sd <- sd(train$LONGITUDE, na.rm = TRUE)
+
+# Adding latitude and longitude + standardising 
+# Means + Standard Deviations calculated only on training data
+train <- train %>%
+  mutate(
+    LAT_C = (LATITUDE - lat_mean) / lat_sd,
+    LON_C = (LONGITUDE - lon_mean) / lon_sd,
+    LAT2 = LAT_C^2,
+    LON2 = LON_C^2,
+    LAT3 = LAT_C^3,
+    LON3 = LON_C^3,
+    LAT_LON = LAT_C * LON_C,
+    LAT_LON2 = LAT_LON^2,
+    LAT_LON3 = LAT_LON^3
+  )
+
+test <- test %>%
+  mutate(
+    LAT_C = (LATITUDE - lat_mean) / lat_sd,
+    LON_C = (LONGITUDE - lon_mean) / lon_sd,
+    LAT2 = LAT_C^2,
+    LON2 = LON_C^2,
+    LAT3 = LAT_C^3,
+    LON3 = LON_C^3,
+    LAT_LON = LAT_C * LON_C,
+    LAT_LON2 = LAT_LON^2,
+    LAT_LON3 = LAT_LON^3
+  )
+# Dropping original latitude and longitude
+train <- train |> select(-LATITUDE, -LONGITUDE)
+test  <- test  |> select(-LATITUDE, -LONGITUDE)
+
 # Quick skimr readout on the filtered data
-df %>% skim()
+df %>% skim() 
+
+# Removing unnecessary variables
+train <- train |> select(-any_of(exclude_from_models))
+test  <- test  |> select(-any_of(exclude_from_models))
 
 # Prepping X to be in matrices form
+# Post split can we drop all the non-needed values?
 x_train <- model.matrix(UNITPRICE~.,data=train)[,-1]
 x_test <- model.matrix(UNITPRICE~.,data=test)[,-1]
 y_train <- train$UNITPRICE
 y_test <- test$UNITPRICE
-
-# Showing dimensions of the test data
-cat("x_train:", dim(x_train), "\n")
-cat("x_test: ", dim(x_test), "\n")
-cat("y_train:", length(y_train), "\n")
-cat("y_test: ", length(y_test), "\n")
 
 #### LINEAR REGRESSIONS ####
 # Running simple linear model on training and predicting on test
 # Currently uses all columns
 
 regression <- lm(UNITPRICE~., data=train)
+summary(regression)
 predict_lm <- predict(regression,test)
 
 results[["linear_base"]] <- data.frame(
@@ -59,15 +94,40 @@ results[["linear_base"]] <- data.frame(
 #### LASSO/RIDGE ####  - FOR LASSO WE CAN INTRODUCE ALL INTERACTIONS
 # Alpha = 0 is ridge, 1 LASSO
 
+# Adding interactions for area and neighbourhoods
+x_train_glm <- model.matrix(UNITPRICE ~ . + CONSTRUCTEDAREA:NEIGHBORHOOD, data = train)[, -1]
+x_test_glm  <- model.matrix(UNITPRICE ~ . + CONSTRUCTEDAREA:NEIGHBORHOOD, data = test)[, -1]
+
 alphas <- c(0, 0.25, 0.5, 0.75, 1)
 fits    <- list()   
+
+# So we get the same folds from every CV
+foldid <- sample(rep(1:n_folds, length.out = nrow(x_train)))
+
 for(i in alphas){
   # Storing in dictionary so we can pull
   key <- paste0("LASSO_RIDGE_Alpha:", i)
-  fits[[key]] <- cv.glmnet(x_train,y_train,alpha=i,nfolds=n_folds)
+  fits[[key]] <- cv.glmnet(x_train_glm,y_train,alpha=i,foldid=foldid)
   
   #Using 1 SE away values
-  pred <- as.numeric(predict(fits[[key]], newx = x_test, s = "lambda.1se"))
+  pred <- as.numeric(predict(fits[[key]], newx = x_test_glm, s = "lambda.1se"))
+  
+  # Figuring out which variables were dropped
+  coefs <- coef(fits[[key]], s = "lambda.1se")
+  dropped_vars <- rownames(coefs)[
+    as.vector(coefs) == 0
+  ]
+  dropped_vars <- setdiff(dropped_vars, "(Intercept)")
+  
+  cat("\n----------------------------------\n")
+  cat("Regression:", key, "\n")
+  cat("Number of variables dropped:", length(dropped_vars), "\n")
+  cat("Dropped variables:\n")
+  if (length(dropped_vars) > 0) {
+    print(dropped_vars)
+  } else {
+    cat("None\n")
+  }
   
   results[[key]] <- data.frame(
     actual    = y_test,
@@ -78,65 +138,106 @@ for(i in alphas){
 }
 
 #### XGboosting #### 
-dtrain  <- xgb.DMatrix(as.matrix(x_train), label = y_train)
-folds   <- split(sample(nrow(x_train)), rep(1:n_folds, length.out = nrow(x_train)))
-nthread <- max(1, parallel::detectCores() - 1)
+# Removing interaction terms - using new copy of train/test to do this
+train_xgb <- train |> select(-any_of(exclude_from_models))
+test_xgb  <- test  |> select(-any_of(exclude_from_models))
+spatial_terms <- c("LAT2", "LON2", "LAT3", "LON3",
+                   "LAT_LON", "LAT_LON2", "LAT_LON3")
+train_xgb <- train_xgb |> select(-any_of(spatial_terms))
+test_xgb  <- test_xgb  |> select(-any_of(spatial_terms))
 
-# ---- 1. Random search (fixed eta for speed) ---------------------------------
-n_iter <- 5
-search <- tibble(
-  max_depth        = sample(3:9, n_iter, replace = TRUE),
-  min_child_weight = round(2^runif(n_iter, 0, 6)),       # 1 to 64
-  subsample        = runif(n_iter, 0.5, 1),
-  colsample_bytree = runif(n_iter, 0.4, 1),
-  lambda           = 10^runif(n_iter, -1, 2),            # 0.1 to 100
-  alpha            = 10^runif(n_iter, -3, 1),            # 0.001 to 10
-  gamma            = 10^runif(n_iter, -3, 1)
+dtrain <- xgb.DMatrix(
+  data = x_train,
+  label = train_xgb$UNITPRICE,
+  enable_categorical = TRUE
 )
 
-run_cv <- function(p, eta = 0.1, nrounds = 3000) {
-  params <- c(as.list(p), list(
-    objective = "reg:squarederror", eval_metric = "rmse",
-    eta = eta, tree_method = "hist", nthread = nthread
-  ))
-  cv <- xgb.cv(params = params, data = dtrain, nrounds = nrounds, folds = folds,
-               early_stopping_rounds = 50, verbose = 0)
-  ev  <- as.data.frame(cv$evaluation_log)
-  col <- grep("^test_.*_mean$", names(ev), value = TRUE)[1]
-  i   <- which.min(ev[[col]])
-  list(rmse = ev[[col]][i], nrounds = i, sd = ev[[sub("_mean", "_std", col)]][i])
+folds <- split(
+  sample(nrow(x_train)), #Uses different folds
+  rep(1:n_folds, length.out = nrow(x_train))
+)
+
+nthread <- max(1, parallel::detectCores() - 1)
+
+# Values of lambda to test
+lambdas <- c(0.1, 1, 5, 10, 25, 50, 100)
+
+results_xgb <- list()
+
+for (lambda in lambdas) {
+  cv <- xgb.cv(
+    params = list(
+      objective = "reg:squarederror",
+      eval_metric = "rmse",
+      eta = 0.05,
+      max_depth = 6,
+      min_child_weight = 5,
+      subsample = 0.8,
+      colsample_bytree = 0.8,
+      lambda = lambda,
+      alpha = 0,
+      tree_method = "hist",
+      nthread = nthread
+    ),
+    data = dtrain,
+    nrounds = 5000,
+    folds = folds,
+    early_stopping_rounds = 50,
+    verbose = 0
+  )
+  
+  ev <- as.data.frame(cv$evaluation_log)
+  
+  best_round <- which.min(ev$test_rmse_mean)
+  
+  results_xgb[[as.character(lambda)]] <- data.frame(
+    lambda = lambda,
+    nrounds = best_round,
+    cv_rmse = ev$test_rmse_mean[best_round]
+  )
+  
+  cat(
+    "Lambda:", lambda,
+    "| RMSE:", round(ev$test_rmse_mean[best_round], 4),
+    "| Rounds:", best_round, "\n"
+  )
 }
 
-res <- lapply(seq_len(n_iter), function(i) {
-  r <- run_cv(search[i, ])
-  message(sprintf("%2d/%d  RMSE %.4f  rounds %d", i, n_iter, r$rmse, r$nrounds))
-  r
-})
-search$cv_rmse <- sapply(res, `[[`, "rmse")
-search$cv_sd   <- sapply(res, `[[`, "sd")
-search$nrounds <- sapply(res, `[[`, "nrounds")
+# Select best lambda and number of rounds
+results_xgb <- bind_rows(results_xgb)
 
-best <- search |> arrange(cv_rmse) |> slice(1)
-print(search |> arrange(cv_rmse) |> head(5))
+best <- results_xgb |> arrange(cv_rmse) |> slice(1)
 
-# ---- 2. Re-tune nrounds with a lower eta ------------------------------------
-final_eta <- 0.02
-r_final   <- run_cv(best[, names(search)[1:7]], eta = final_eta, nrounds = 10000)
-cat("Final CV RMSE:", r_final$rmse, " nrounds:", r_final$nrounds, "\n")
+print(results_xgb)
+print(best)
 
-# ---- 3. Refit on full training set and predict ------------------------------
-final_params <- c(as.list(best[, names(search)[1:7]]), list(
-  objective = "reg:squarederror", eval_metric = "rmse",
-  eta = final_eta, tree_method = "hist", nthread = nthread
-))
-# small bump since the final model sees ~1/(k-1) more data than each CV fit
-final_n <- round(r_final$nrounds * (1 + 1 / (n_folds - 1)))
-xgb_fit <- xgb.train(params = final_params, data = dtrain, nrounds = final_n)
+# Refit on full training sample
+xgb_fit <- xgb.train(
+  params = list(
+    objective = "reg:squarederror",
+    eta = 0.05,
+    max_depth = 6,
+    min_child_weight = 5,
+    subsample = 0.8,
+    colsample_bytree = 0.8,
+    lambda = best$lambda,
+    alpha = 0,
+    tree_method = "hist",
+    nthread = nthread
+  ),
+  data = dtrain,
+  nrounds = best$nrounds
+)
+
+# Test predictions
+pred <- predict(xgb_fit, x_test)
 
 results[["xgb"]] <- data.frame(
-  actual    = y_test,
-  predicted = predict(xgb_fit, as.matrix(x_test))
-) |> mutate(residual = actual - predicted, squared_error = residual^2)
+  actual = y_test,
+  predicted = pred,
+  residual = y_test - pred,
+  squared_error = (y_test - pred)^2
+)
 
 # Comparing results
 results_all <- bind_rows(results, .id = "key")
@@ -486,3 +587,43 @@ lines <- c(
 )
 writeLines(lines, "penalised_comparison.tex")
 comp
+
+## Xgboosting
+
+library(rpart)
+library(rpart.plot)
+
+#### Single decision tree ####
+
+# Train one regression tree
+tree_model <- rpart(
+  UNITPRICE ~ .,
+  data = train_xgb,
+  method = "anova",
+  control = rpart.control(
+    maxdepth = 4,
+    minsplit = 30,
+    minbucket = 10,
+    cp = 0,
+    xval = 0
+  )
+)
+
+# Plot tree with simplified neighbourhood labels
+rpart.plot(
+  tree_model,
+  type = 2,
+  extra = 101,
+  fallen.leaves = TRUE,
+  box.palette = "Blues",
+  tweak = 1.1,
+  cex = 0.8,
+  split.fun = function(x, labs, digits, varlen, faclen) {
+    labs <- ifelse(
+      grepl("NEIGHBORHOOD", labs, ignore.case = TRUE),
+      "Neighbourhood group",
+      labs
+    )
+    labs
+  }
+)
