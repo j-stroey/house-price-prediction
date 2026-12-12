@@ -58,7 +58,7 @@ p_elbow <- ggplot(elbow, aes(k, explained_variance)) +
   )
 
 ggsave("output/random-forest-neighborhood-elbow.pdf", p_elbow,
-       width = 7, height = 2.5, device = grDevices::cairo_pdf, bg = "white")
+       width = 7, height = 4, device = grDevices::cairo_pdf, bg = "white")
 print(p_elbow)
 
 if (!n_clusters %in% k_values) {
@@ -136,7 +136,7 @@ for (i in seq_len(nrow(tuning))) {
 }
 
 print(tuning)
-
+648.8462^2
 # Plotting hyperparameter search:
 p_hyperparams <- ggplot(
   tuning, aes(x = mtry, y = oob_rmse, colour = factor(nodesize)))+
@@ -198,6 +198,7 @@ rf <- randomForest::randomForest(
 )
 
 predictions <- predict(rf, newdata = X_test)
+pred_rf <- predictions
 test_rmse <- sqrt(mean((y_test - predictions)^2))
 print(test_rmse)
 
@@ -246,3 +247,31 @@ p_importance_all <- ggplot(
 
 print(p_importance_all)
 ggsave("output/random-forest-importance-all.pdf", p_importance_all, height = 8, width = 6)
+
+
+
+prediction_data <- tibble(
+  actual = y_test,
+  predicted = predictions
+)
+
+write.csv(prediction_data, "output/random-forest-predictions.csv")
+
+
+
+price_range <- range(prediction_data$actual, prediction_data$predicted)
+
+p_predictions <- ggplot(prediction_data, aes(x = actual, y = predicted)) +
+  geom_point(colour = bse_blue, alpha = 0.25, size = 1.2) +
+  geom_abline(intercept = 0, slope = 1, linetype = "dashed") +
+  geom_smooth(color="black", se=F, linewidth=.6)+
+  coord_equal(xlim = price_range, ylim = price_range) +
+  labs(
+    title = "**Random forest:** predicted versus actual asking prices",
+    x = "Actual asking price (€/m²)",
+    y = "Predicted asking price (€/m²)"
+  )
+p_predictions
+
+ggsave("output/random-forest-predictions.pdf", p_predictions, height = 8, width = 6)
+
