@@ -12,53 +12,35 @@ library(xgboost)
 library(here)
 library(kableExtra)
 library(DiagrammeR)
+library("Ckmeans.1d.dp")
 
 # Parameters
-n_folds <- 10 # For LASSO/RIDGE
+n_folds <- 5 # For LASSO/RIDGE
 results <- list() # Will return list of results across models
 
 # Using Viktor's cleaned data from the csv, making categoricals
-df <- read_csv(here("data", "barcelona_listings.csv"))%>% 
+df <- read_csv(here("data", "barceLONa_listings.csv"))%>% 
   mutate(across(all_of(cat_predictors), as.factor))
 
 train <- df |> filter(is_train==1)
 test  <- df |> filter(is_train==0)
 
-# Standardise coordinates using TRAINING data only
-lat_mean <- mean(train$LATITUDE, na.rm = TRUE)
-lon_mean <- mean(train$LONGITUDE, na.rm = TRUE)
-
-lat_sd <- sd(train$LATITUDE, na.rm = TRUE)
-lon_sd <- sd(train$LONGITUDE, na.rm = TRUE)
-
-# Adding latitude and longitude + standardising 
+# Adding polynomial and interaction terms
 # Means + Standard Deviations calculated only on training data
 train <- train %>%
   mutate(
-    LAT_C = (LATITUDE - lat_mean) / lat_sd,
-    LON_C = (LONGITUDE - lon_mean) / lon_sd,
-    LAT2 = LAT_C^2,
-    LON2 = LON_C^2,
-    LAT3 = LAT_C^3,
-    LON3 = LON_C^3,
-    LAT_LON = LAT_C * LON_C,
-    LAT_LON2 = LAT_LON^2,
-    LAT_LON3 = LAT_LON^3
-  )
+    LAT = LATITUDE,
+    LON = LONGITUDE,
+    LAT2 = LAT^2,
+    LON2 = LON^2  )
 
 test <- test %>%
   mutate(
-    LAT_C = (LATITUDE - lat_mean) / lat_sd,
-    LON_C = (LONGITUDE - lon_mean) / lon_sd,
-    LAT2 = LAT_C^2,
-    LON2 = LON_C^2,
-    LAT3 = LAT_C^3,
-    LON3 = LON_C^3,
-    LAT_LON = LAT_C * LON_C,
-    LAT_LON2 = LAT_LON^2,
-    LAT_LON3 = LAT_LON^3
-  )
-# Dropping original latitude and longitude
+    LAT = LATITUDE,
+    LON = LONGITUDE,
+    LAT2 = LAT^2,
+    LON2 = LON^2)
+# Dropping original latitude and LONgitude - redundant
 train <- train |> select(-LATITUDE, -LONGITUDE)
 test  <- test  |> select(-LATITUDE, -LONGITUDE)
 
@@ -80,23 +62,44 @@ y_test <- test$UNITPRICE
 # Running simple linear model on training and predicting on test
 # Currently uses all columns
 
-regression <- lm(UNITPRICE~., data=train)
+# Calculate means and standard deviations using training data only
+lat_mean <- mean(train$LAT)
+lat_sd   <- sd(train$LAT)
+lon_mean <- mean(train$LON)
+lon_sd   <- sd(train$LON)
+
+# Standardise coordinates and recalculate polynomial and interaction terms
+standardise_spatial <- function(data) {
+  data |> mutate(
+    LAT = (LAT - lat_mean) / lat_sd,
+    LON = (LON - lon_mean) / lon_sd,
+    LAT2 = LAT^2,
+    LON2 = LON^2)
+}
+
+# Separate datasets for OLS only
+train_lm <- standardise_spatial(train)
+test_lm  <- standardise_spatial(test)
+
+regression <- lm(UNITPRICE ~ ., data = train_lm)
 summary(regression)
-predict_lm <- predict(regression,test)
+
+predict_lm <- predict(regression, newdata = test_lm)
 
 results[["linear_base"]] <- data.frame(
-  actual    = y_test,
+  actual = y_test,
   predicted = as.numeric(predict_lm),
   residual = y_test - as.numeric(predict_lm),
   squared_error = (y_test - as.numeric(predict_lm))^2
 )
-
 #### LASSO/RIDGE ####  - FOR LASSO WE CAN INTRODUCE ALL INTERACTIONS
 # Alpha = 0 is ridge, 1 LASSO
 
 # Adding interactions for area and neighbourhoods
-x_train_glm <- model.matrix(UNITPRICE ~ . + CONSTRUCTEDAREA:NEIGHBORHOOD, data = train)[, -1]
-x_test_glm  <- model.matrix(UNITPRICE ~ . + CONSTRUCTEDAREA:NEIGHBORHOOD, data = test)[, -1]
+x_train_glm <- model.matrix(UNITPRICE ~ . + CONSTRUCTEDAREA:NEIGHBORHOOD +
+                            NEIGHBORHOOD:CONDITION + CONSTRUCTEDAREA^2, data = train)[, -1]
+x_test_glm  <- model.matrix(UNITPRICE ~ . + CONSTRUCTEDAREA:NEIGHBORHOOD +
+                              NEIGHBORHOOD:CONDITION + CONSTRUCTEDAREA^2, data = test)[, -1]
 
 alphas <- c(0, 0.25, 0.5, 0.75, 1)
 fits    <- list()   
@@ -138,89 +141,161 @@ for(i in alphas){
 }
 
 #### XGboosting #### 
-# Removing interaction terms - using new copy of train/test to do this
-train_xgb <- train |> select(-any_of(exclude_from_models))
-test_xgb  <- test  |> select(-any_of(exclude_from_models))
+
+# Removing interaction/cubic terms
 spatial_terms <- c("LAT2", "LON2", "LAT3", "LON3",
                    "LAT_LON", "LAT_LON2", "LAT_LON3")
-train_xgb <- train_xgb |> select(-any_of(spatial_terms))
-test_xgb  <- test_xgb  |> select(-any_of(spatial_terms))
+
+train_xgb <- train |> select(-any_of(spatial_terms))
+test_xgb  <- test  |> select(-any_of(spatial_terms))
 
 dtrain <- xgb.DMatrix(
-  data = x_train,
+  data = train_xgb |> select(-UNITPRICE),
   label = train_xgb$UNITPRICE,
   enable_categorical = TRUE
 )
 
-folds <- split(
-  sample(nrow(x_train)), #Uses different folds
-  rep(1:n_folds, length.out = nrow(x_train))
+dtest <- xgb.DMatrix(
+  data = test_xgb |> select(-UNITPRICE),
+  label = test_xgb$UNITPRICE,
+  enable_categorical = TRUE
 )
+
+# Same folds as penalised regressions
+folds <- split(seq_len(nrow(train_xgb)), foldid)
 
 nthread <- max(1, parallel::detectCores() - 1)
 
-# Values of lambda to test
-lambdas <- c(0.1, 1, 5, 10, 25, 50, 100)
+# Hyperparameter grid
+depths <- c(3, 6, 9, 12)
+etas <- c(0.01, 0.05, 0.10, 0.30)
 
 results_xgb <- list()
+cv_history <- list()
 
-for (lambda in lambdas) {
-  cv <- xgb.cv(
-    params = list(
-      objective = "reg:squarederror",
-      eval_metric = "rmse",
-      eta = 0.05,
-      max_depth = 6,
-      min_child_weight = 5,
-      subsample = 0.8,
-      colsample_bytree = 0.8,
-      lambda = lambda,
-      alpha = 0,
-      tree_method = "hist",
-      nthread = nthread
-    ),
-    data = dtrain,
-    nrounds = 5000,
-    folds = folds,
-    early_stopping_rounds = 50,
-    verbose = 0
-  )
-  
-  ev <- as.data.frame(cv$evaluation_log)
-  
-  best_round <- which.min(ev$test_rmse_mean)
-  
-  results_xgb[[as.character(lambda)]] <- data.frame(
-    lambda = lambda,
-    nrounds = best_round,
-    cv_rmse = ev$test_rmse_mean[best_round]
-  )
-  
-  cat(
-    "Lambda:", lambda,
-    "| RMSE:", round(ev$test_rmse_mean[best_round], 4),
-    "| Rounds:", best_round, "\n"
-  )
+# Cross-validation over maximum depth and eta
+for (depth in depths) {
+  for (eta in etas) {
+    cv <- xgb.cv(
+      params = list(
+        objective = "reg:squarederror",
+        eval_metric = "rmse",
+        eta = eta,
+        max_depth = depth,
+        min_child_weight = 5,
+        subsample = 0.8,
+        colsample_bytree = 0.8,
+        lambda = 1,
+        alpha = 0,
+        tree_method = "hist",
+        nthread = nthread
+      ),
+      data = dtrain,
+      nrounds = 5000,
+      folds = folds,
+      early_stopping_rounds = 50,
+      verbose = 0
+    )
+    
+    ev <- as.data.frame(cv$evaluation_log)
+    
+    best_round <- which.min(ev$test_rmse_mean)
+    
+    key <- paste(depth, eta, sep = "_")
+    
+    results_xgb[[key]] <- data.frame(
+      max_depth = depth,
+      eta = eta,
+      nrounds = best_round,
+      cv_rmse = ev$test_rmse_mean[best_round]
+    )
+    
+    # Retain full CV history for plotting
+    cv_history[[key]] <- data.frame(
+      max_depth = depth,
+      eta = eta,
+      nrounds = seq_len(nrow(ev)),
+      cv_rmse = ev$test_rmse_mean
+    )
+    
+    cat(
+      "Depth:", depth,
+      "| Eta:", eta,
+      "| RMSE:", round(ev$test_rmse_mean[best_round], 4),
+      "| Rounds:", best_round, "\n"
+    )
+  }
 }
 
-# Select best lambda and number of rounds
+# Select best depth, eta and number of rounds
 results_xgb <- bind_rows(results_xgb)
+cv_history <- bind_rows(cv_history)
 
 best <- results_xgb |> arrange(cv_rmse) |> slice(1)
 
 print(results_xgb)
 print(best)
 
-# Refit on full training sample
+#### Visualising hyperparameter selection ####
+xgboost_tune <- ggplot(
+  cv_history,
+  aes(x = nrounds, y = cv_rmse, colour = factor(eta))
+) +
+  geom_line(linewidth = 0.8) +
+  geom_point(
+    data = results_xgb,
+    size = 2.5
+  ) +
+  geom_point(
+    data = best,
+    colour = "black",
+    shape = 1,
+    size = 5,
+    stroke = 1.2
+  ) +
+  facet_wrap(
+    ~ max_depth,
+    ncol = 2,
+    labeller = label_both
+  ) +
+  scale_x_log10() +
+  scale_colour_viridis_d() +
+  labs(
+    title = "XGBoost hyperparameter selection",
+    subtitle = "Five-fold cross-validation",
+    x = "Number of boosting rounds (log scale)",
+    y = "Cross-validation RMSE (€/m²)",
+    colour = "Learning rate",
+    caption = "Points indicate specification minima. Black circle indicates global minimum within the search grid."
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "bottom",
+    panel.grid.minor = element_blank(),
+    strip.text = element_text(face = "bold")
+  )
+
+print(xgboost_tune)
+
+ggsave(
+  filename = "xgboost_tune.png",
+  plot = xgboost_tune,
+  width = 10,
+  height = 7,
+  dpi = 300
+)
+
+#### Refit on full training sample ####
+
 xgb_fit <- xgb.train(
   params = list(
     objective = "reg:squarederror",
-    eta = 0.05,
-    max_depth = 6,
+    eta = best$eta,
+    max_depth = best$max_depth,
     min_child_weight = 5,
     subsample = 0.8,
     colsample_bytree = 0.8,
-    lambda = best$lambda,
+    lambda = 1,
     alpha = 0,
     tree_method = "hist",
     nthread = nthread
@@ -230,7 +305,7 @@ xgb_fit <- xgb.train(
 )
 
 # Test predictions
-pred <- predict(xgb_fit, x_test)
+pred <- predict(xgb_fit, dtest)
 
 results[["xgb"]] <- data.frame(
   actual = y_test,
@@ -239,20 +314,65 @@ results[["xgb"]] <- data.frame(
   squared_error = (y_test - pred)^2
 )
 
-# Comparing results
+#### XGBoost variable importance ####
+importance <- xgb.importance(model = xgb_fit)
+
+# Rename spatial predictors
+importance <- importance |>
+  mutate(Feature = recode(Feature,
+                          "LAT" = "Latitude",
+                          "LON" = "Longitude"))
+
+# Display top 10 predictors
+print(head(importance, 10))
+
+# Plot variable importance
+xgboost_importance <- xgb.ggplot.importance(
+  importance_matrix = importance,
+  top_n = 10,
+  measure = "Gain",
+  n_clusters = 1
+) +
+  labs(
+    title = "XGBoost feature importance",
+    x = "Relative gain",
+    y = NULL
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+print(xgboost_importance)
+
+ggsave(
+  "xgboost_importance.png",
+  plot = xgboost_importance,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+
+write.csv(
+  importance |> head(10) |> select(Feature, Gain),
+  file = "jonas_xgb_imp.csv",
+  row.names = FALSE
+)
+
+#### Comparing results ####
+
 results_all <- bind_rows(results, .id = "key")
 
 comparison_all <- results_all |>
   group_by(key) |>
   summarise(
-    n     = n(),
-    MSE   = mean(squared_error),
-    RMSE  = sqrt(MSE),
-    MAE   = mean(abs(residual)),
-    MedAE = median(abs(residual)),
+    n      = n(),
+    MSE    = mean(squared_error),
+    RMSE   = sqrt(MSE),
+    MAE    = mean(abs(residual)),
+    MedAE  = median(abs(residual)),
     MedAPE = median(abs(residual) / actual)
   ) |>
-  arrange(MAE)
+  arrange(RMSE)
+
 comparison_all
 
 #### Exploratory data Analysis: Figure 1 - Table of Summary Statistics ###
@@ -265,7 +385,7 @@ labels <- c(
   ROOMNUMBER          = "Rooms",
   BATHNUMBER          = "Bathrooms",
   HASTERRACE          = "Terrace (0/1)",
-  LONGITUDE           = "Longitude",
+  LONGITUDE           = "LONgitude",
   LATITUDE            = "Latitude",
   CADCONSTRUCTIONYEAR = "Construction year"
 )
@@ -277,7 +397,7 @@ fmt <- function(x, d, sep = ",") formatC(x, format = "f", digits = d, big.mark =
 
 compact <- df |>
   select(all_of(vars)) |>
-  pivot_longer(everything(), names_to = "var") |>
+  pivot_LONger(everything(), names_to = "var") |>
   group_by(var) |>
   summarise(Mean = mean(value), SD = sd(value), Median = median(value),
             .groups = "drop") |>
@@ -307,11 +427,11 @@ library(scales)
 library(idealista18)
 
 # Same cleaning as before, keeping geometry
-sales_sf <- Barcelona_Sale |>
+sales_sf <- BarceLONa_Sale |>
   filter(CONSTRUCTEDAREA > 20, CONSTRUCTEDAREA < 500) |>
   filter(PERIOD == max(PERIOD))   # one period only, so repeat listings don't overplot
 
-bcn_polys <- idealista18::Barcelona_Polygons |>
+bcn_polys <- idealista18::BarceLONa_Polygons |>
   st_transform(st_crs(sales_sf)) |>
   select(NEIGHBOURHOOD = LOCATIONNAME)
 
@@ -327,7 +447,7 @@ p_points <- ggplot() +
     name = "Unit price\n(€/m²)"
   ) +
   labs(
-    title = "Asking price per m² across Barcelona",
+    title = "Asking price per m² across BarceLONa",
     caption = "Source: idealista18. Colour scale trimmed at the 1st and 99th percentiles."
   ) +
   theme_void() +
@@ -534,7 +654,7 @@ p_lambda
 ggsave("lambda_selection.png", p_lambda, width = 8, height = 5.5, dpi = 300)
 
 ### Table 2 - Comparing Results of Penalised Linear Regressions to baseline ###
-keys <- c("linear_base", paste0("LASSO_RIDGE_Alpha:", alphas))
+keys <- c("linear_base", paste0("LASSO_RIDGE_Alpha:", alphas,"xgb"))
 
 model_labels <- c(
   "OLS (baseline)",
@@ -542,12 +662,13 @@ model_labels <- c(
   "Elastic net ($\\alpha = 0.25$)",
   "Elastic net ($\\alpha = 0.5$)",
   "Elastic net ($\\alpha = 0.75$)",
-  "LASSO ($\\alpha = 1$)"
+  "LASSO ($\\alpha = 1$)",
+  "XGBoosting"
 )
 
 sst <- sum((y_test - mean(y_train))^2)   # for R^2 calculation
 
-rows <- lapply(seq_along(keys), function(i) {
+rows <- lapply(seq_aLONg(keys), function(i) {
   r <- results[[keys[i]]]
   if (keys[i] == "linear_base") {
     lam <- NA_real_
