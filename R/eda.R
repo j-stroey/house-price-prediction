@@ -61,11 +61,13 @@ one_decimal <- function(x) {
 continuous_rows <- do.call(rbind, lapply(cont_variables, function(variable) {
   values <- df[[variable]]
   observed <- values[is.finite(values)]
+  quartiles <- quantile(observed, probs = c(0.25, 0.75), names = FALSE)
   c(
     variable, length(observed), sum(is.na(values)),
     one_decimal(c(
-      mean(observed), sd(observed), median(observed),
-      if (length(observed)) min(observed) else NA_real_,
+      mean(observed), sd(observed),
+      if (length(observed)) min(observed) else NA_real_, quartiles[1],
+      median(observed), quartiles[2],
       if (length(observed)) max(observed) else NA_real_
     ))
   )
@@ -75,10 +77,15 @@ categorical_rows <- do.call(rbind, lapply(cat_predictors, function(variable) {
   values <- df[[variable]]
   counts <- sort(table(values), decreasing = TRUE)
   counts <- counts[counts > 0]
-  modal_level <- if (length(counts)) names(counts)[1] else "–"
+  top <- head(counts, 2)
+  top_labels <- paste0(names(top), " (", formatC(as.integer(top), big.mark = ","), ")")
+  top_counts <- if (length(top)) paste(top_labels, collapse = " / ") else "–"
+  if (nchar(top_counts) > 52) {
+    top_counts <- paste(top_labels, collapse = "\n")
+  }
   modal_share <- if (length(counts)) 100 * counts[1] / sum(counts) else NA_real_
-  c(variable, sum(counts), sum(is.na(values)), length(counts), modal_level,
-    "", "", one_decimal(modal_share))
+  c(variable, sum(counts), sum(is.na(values)), length(counts), top_counts,
+    one_decimal(modal_share), rep("", 4))
 }))
 
 draw_summary_table <- function(path) {
@@ -93,18 +100,20 @@ draw_summary_table <- function(path) {
                   gp = grid::gpar(fontfamily = "serif", fontsize = 10))
 
   table_rows <- rbind(
-    c("Panel A. Continuous variables", rep("", 7)),
-    c("Variable", "N", "Missing", "Mean", "SD", "Median", "Min", "Max"),
+    c("Panel A. Continuous variables", rep("", 9)),
+    c("Variable", "N", "Missing", "Mean", "SD", "Min", "Q1", "Median", "Q3", "Max"),
     continuous_rows,
-    c("Panel B. Categorical variables", rep("", 7)),
-    c("Variable", "N", "Missing", "Levels", "Most frequent level", "", "", "Share (%)"),
+    c("Panel B. Categorical variables", rep("", 9)),
+    c("Variable", "N", "Missing", "Levels", "Top counts", "Top share (%)", rep("", 4)),
     categorical_rows
   )
   panel_rows <- c(1, nrow(continuous_rows) + 3L)
   header_rows <- panel_rows + 1L
   row_height <- min(0.022, 0.831 / nrow(table_rows))
   body_size <- min(9, row_height * 297 / 25.4 * 72 * 0.72)
-  column_x <- c(0.072, 0.390, 0.480, 0.570, 0.660, 0.750, 0.839, 0.929)
+  continuous_x <- c(0.072, 0.345, 0.414, 0.486, 0.559, 0.633, 0.707,
+                    0.781, 0.855, 0.929)
+  categorical_x <- c(0.072, 0.345, 0.414, 0.470, 0.497, 0.929)
   table_top <- 0.892
   for (boundary in c(0, header_rows, panel_rows[2] - 1L, nrow(table_rows))) {
     rule_y <- table_top - boundary * row_height
@@ -120,20 +129,17 @@ draw_summary_table <- function(path) {
     is_header <- row %in% header_rows
     is_categorical <- row >= panel_rows[2]
 
-    values <- table_rows[row, ]
-    x <- column_x
-    justify <- c("left", rep("right", 7))
-    if (is_categorical) {
-      x[5] <- 0.595
-      justify[5] <- "left"
-      values[5] <- stringr::str_trunc(values[5], width = 36)
-    }
+    x <- if (is_categorical) categorical_x else continuous_x
+    values <- table_rows[row, seq_along(x)]
+    justify <- rep("right", length(x))
+    justify[1] <- "left"
+    if (is_categorical) justify[5] <- "left"
 
     for (column in which(nzchar(values))) {
       grid::grid.text(
         values[column], x = x[column], y = y, just = justify[column],
         gp = grid::gpar(
-          fontfamily = "serif", fontsize = body_size,
+          fontfamily = "serif", fontsize = body_size, lineheight = 0.9,
           fontface = if (is_panel) "bold.italic" else if (is_header) "bold" else "plain"
         )
       )
@@ -141,7 +147,7 @@ draw_summary_table <- function(path) {
   }
 
   grid::grid.text(
-    "Categorical shares are calculated among nonmissing observations.",
+    "Top share is the percentage in the most frequent category among nonmissing observations.",
     x = 0.06, y = table_top - nrow(table_rows) * row_height - 0.018, just = "left",
     gp = grid::gpar(fontfamily = "serif", fontsize = 8)
   )
@@ -221,19 +227,25 @@ for (predictor in names(category_labels)) {
     scale_y_discrete(limits = rev, labels = labels)
 }
 
-# Give the neighborhood labels a full-height panel in both categorical grids.
+# Give the neighborhood labels a full-height panel on a dedicated page.
 neighborhood_counts <- tibble(name = df[[neighborhood]]) |>
   filter(!is.na(name)) |>
   count(name)
-neighborhood_title <- theme(plot.title = ggtext::element_markdown(size = 17, face = "bold"))
+neighborhood_theme <- theme(
+  plot.title = ggtext::element_markdown(size = 13, face = "bold"),
+  plot.subtitle = ggtext::element_markdown(size = 9),
+  axis.title.x = ggtext::element_markdown(size = 9),
+  axis.text.x = element_text(size = 8),
+  axis.text.y = element_text(size = 7)
+)
 plot_neighborhood_counts <- ggplot(
   neighborhood_counts,
   aes(x = n, y = forcats::fct_reorder(name, n))
 ) +
   geom_col(fill = bse_blue) +
   scale_x_continuous(labels = axis_number) +
-  labs(title = "Neighborhood", x = "Count", y = NULL) +
-  neighborhood_title
+  labs(title = "Listing counts", subtitle = full_sample_label, x = "Count", y = NULL) +
+  neighborhood_theme
 
 # Put the highest-median neighborhood at the top.
 neighborhood_data <- tibble(name = train[[neighborhood]],
@@ -246,72 +258,81 @@ plot_neighborhood <- ggplot(
 ) +
   geom_boxplot(orientation = "y", fill = bse_blue, outlier.size = 0.45) +
   scale_x_continuous(labels = axis_number) +
-  labs(title = "Neighborhood", x = unit_price_label, y = NULL) +
-  neighborhood_title
+  labs(title = "Asking prices", subtitle = train_sample_label,
+       x = unit_price_label, y = NULL) +
+  neighborhood_theme
 
 # Appendix grids.
-grid_ncol <- 4
-appendix_grid <- function(plots, title, subtitle) {
-  patchwork::wrap_plots(plots, ncol = grid_ncol) +
-    patchwork::plot_annotation(title = title, subtitle = subtitle,
-                               theme = plot_heading_theme)
+appendix_panel_theme <- theme(
+  axis.text = element_text(size = 7),
+  axis.title = ggtext::element_markdown(size = 8),
+  plot.margin = ggplot2::margin(4, 4, 4, 4)
+)
+appendix_grid <- function(plots, title, subtitle, caption = NULL) {
+  panels <- lapply(plots, function(plot) plot + appendix_panel_theme)
+  patchwork::wrap_plots(panels, ncol = 3) +
+    patchwork::plot_annotation(
+      title = title, subtitle = subtitle, caption = caption,
+      theme = plot_heading_theme +
+        theme(plot.caption = ggtext::element_markdown(size = 9, hjust = 0))
+    )
 }
 
 grid_uni_cont <- appendix_grid(plots_uni[cont_variables],
                                "Continuous variables: histograms", full_sample_label)
-grid_bi_cont <- appendix_grid(plots_bi[predictors_cont],
-                              "Continuous predictors: scatterplots", train_sample_label)
-
-cat_grid_height <- 2.6 * ceiling(length(predictors_cat) / grid_ncol)
-cat_page_height <- max(cat_grid_height + 2,
-                       2 + 0.24 * nrow(neighborhood_counts))
-categorical_appendix <- function(plots, neighborhood_plot, title, subtitle) {
-  cat_left <- patchwork::wrap_plots(
-    patchwork::wrap_plots(plots[predictors_cat], ncol = grid_ncol),
-    patchwork::plot_spacer(),
-    ncol = 1, heights = c(cat_grid_height, cat_page_height - cat_grid_height)
-  )
-  patchwork::wrap_plots(cat_left, neighborhood_plot, nrow = 1, widths = c(14, 7)) +
-    patchwork::plot_annotation(title = title, subtitle = subtitle,
-                               theme = plot_heading_theme)
-}
-grid_uni_cat <- categorical_appendix(
-  plots_uni, plot_neighborhood_counts, "Categorical predictors: bar plots",
-  full_sample_label
+grid_bi_cont <- appendix_grid(
+  plots_bi[predictors_cont], "Continuous predictors: scatterplots",
+  train_sample_label, caption = "Lines show LOESS regression fits."
 )
-grid_bi_cat <- categorical_appendix(
-  plots_bi, plot_neighborhood, "Categorical predictors: box plots",
-  train_sample_label
+grid_uni_cat <- appendix_grid(
+  plots_uni[predictors_cat], "Categorical predictors: bar plots", full_sample_label
 )
+grid_bi_cat <- appendix_grid(
+  plots_bi[predictors_cat], "Categorical predictors: box plots", train_sample_label
+)
+grid_neighborhood <- patchwork::wrap_plots(
+  plot_neighborhood_counts, plot_neighborhood, nrow = 1
+) +
+  patchwork::plot_annotation(title = "Neighborhoods", theme = plot_heading_theme)
 
 save_plot <- function(filename, plot, width, height) {
   ggsave(file.path(output_dir, filename), plot, width = width, height = height,
          units = "in", device = grDevices::cairo_pdf, bg = "white")
 }
 
-save_plot("continuous_histograms.pdf", grid_uni_cont, 14,
-          0.6 + 2.6 * ceiling(length(cont_variables) / grid_ncol))
-save_plot("categorical_bar_plots.pdf", grid_uni_cat, 21, cat_page_height)
-save_plot("continuous_scatterplots.pdf", grid_bi_cont, 14,
-          0.6 + 2.6 * ceiling(length(predictors_cont) / grid_ncol))
-save_plot("categorical_box_plots.pdf", grid_bi_cat, 21, cat_page_height)
+a4_width <- 210 / 25.4
+a4_height <- 297 / 25.4
+save_plot("continuous_histograms.pdf", grid_uni_cont, a4_width, a4_height)
+save_plot("categorical_bar_plots.pdf", grid_uni_cat, a4_width, a4_height)
+save_plot("continuous_scatterplots.pdf", grid_bi_cont, a4_width, a4_height)
+save_plot("categorical_box_plots.pdf", grid_bi_cat, a4_width, a4_height)
+save_plot("neighborhood_plots.pdf", grid_neighborhood, a4_width, a4_height)
 
-# Four square panels for the paper. All reuse the training-only plots above.
-paper_variables <- c("DISTANCE_TO_DIAGONAL", "BATHNUMBER", "CONDITION", "FLOOR_TYPE")
-paper_labels <- c("Distance to Diagonal (km)", "Bathrooms", "Condition", "Floor type")
+# Six panels for the paper. All reuse the training-only plots above.
+paper_labels <- c(
+  DISTANCE_TO_DIAGONAL = "Distance to Diagonal (km)",
+  BATHNUMBER = "Bathrooms",
+  LATITUDE = "Latitude (°N)",
+  CONDITION = "Condition",
+  FLOOR_TYPE = "Floor type",
+  HASDOORMAN = "Has doorman"
+)
 paper_theme <- theme(
-  aspect.ratio = 1,
-  axis.title = ggtext::element_markdown(size = 8),
-  axis.text = element_text(size = 7),
+  axis.title = ggtext::element_markdown(size = 9),
+  axis.text = element_text(size = 8),
   plot.margin = ggplot2::margin(4, 4, 4, 4)
 )
-paper_plots <- lapply(seq_along(paper_variables), function(i) {
-  plots_bi[[paper_variables[i]]] +
-    labs(x = paper_labels[i], y = if (i == 1L) unit_price_label else NULL) +
+paper_plots <- lapply(seq_along(paper_labels), function(i) {
+  predictor <- names(paper_labels)[i]
+  plot <- plots_bi[[predictor]] +
+    labs(x = paper_labels[[i]], y = if (i %in% c(1L, 4L)) unit_price_label else NULL) +
     paper_theme
+  if (predictor == "HASDOORMAN") {
+    plot <- plot + scale_x_discrete(labels = c("0" = "No", "1" = "Yes"))
+  }
+  plot
 })
-paper_row <- patchwork::wrap_plots(paper_plots, nrow = 1)
-save_plot("paper_eda_panels.pdf", paper_row, 8.4, 2.55)
+paper_grid <- patchwork::wrap_plots(paper_plots, ncol = 3, nrow = 2)
 
 # Map the training-sample median asking price in each Idealista neighborhood.
 if (!requireNamespace("idealista18", quietly = TRUE)) {
@@ -342,12 +363,13 @@ if (length(unmatched)) {
 
 price_map <- ggplot(map_data) +
   geom_sf(aes(fill = median_price), colour = "#FFFFFF", linewidth = 0.22) +
-  scale_fill_gradient(
+  scale_fill_steps(
     low = "#E8F4F6", high = bse_blue, na.value = "#E3E5E6",
+    n.breaks = 5, nice.breaks = FALSE,
     labels = axis_number, name = "Median asking price (€/m²)",
-    guide = guide_colourbar(title.position = "top",
-                            barwidth = grid::unit(32, "mm"),
-                            barheight = grid::unit(2.5, "mm"))
+    guide = guide_coloursteps(title.position = "top",
+                              barwidth = grid::unit(42, "mm"),
+                              barheight = grid::unit(2.5, "mm"))
   ) +
   theme_void(base_size = 9, base_family = "serif") +
   theme(
@@ -356,7 +378,12 @@ price_map <- ggplot(map_data) +
     panel.border = element_rect(colour = "black", fill = NA, linewidth = 0.5),
     plot.margin = ggplot2::margin(4, 4, 4, 4)
   )
-save_plot("paper_barcelona_price_map.pdf", price_map, 3.9, 3.55)
+paper_figure <- patchwork::wrap_plots(
+  patchwork::wrap_elements(full = paper_grid),
+  patchwork::wrap_elements(full = price_map),
+  nrow = 1, widths = c(3, 1)
+)
+save_plot("paper_eda_panels.pdf", paper_figure, 9.5, 3.45)
 
 message("EDA exports written to ", normalizePath(output_dir))
 
