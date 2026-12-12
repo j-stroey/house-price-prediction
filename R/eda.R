@@ -317,8 +317,8 @@ paper_labels <- c(
   HASDOORMAN = "Has doorman"
 )
 paper_theme <- theme(
-  axis.title = ggtext::element_markdown(size = 9),
-  axis.text = element_text(size = 8),
+  axis.title = ggtext::element_markdown(size = 11),
+  axis.text = element_text(size = 10),
   plot.margin = ggplot2::margin(4, 4, 4, 4)
 )
 paper_plots <- lapply(seq_along(paper_labels), function(i) {
@@ -362,7 +362,7 @@ if (length(unmatched)) {
 
 # Extend the map's vertical extent to match the taller figure.
 map_y_range <- unname(sf::st_bbox(map_data)[c("ymin", "ymax")])
-map_y_padding <- 0.04 * diff(map_y_range)
+map_y_padding <- 0.10 * diff(map_y_range)
 price_map <- ggplot(map_data) +
   geom_sf(aes(fill = median_price), colour = "#FFFFFF", linewidth = 0.22) +
   coord_sf(ylim = map_y_range + c(-map_y_padding, map_y_padding)) +
@@ -371,10 +371,10 @@ price_map <- ggplot(map_data) +
     n.breaks = 5, nice.breaks = FALSE,
     labels = axis_number, name = "Median asking price (€/m²)",
     guide = guide_coloursteps(title.position = "top",
-                              barwidth = grid::unit(42, "mm"),
+                              barwidth = grid::unit(49, "mm"),
                               barheight = grid::unit(2.5, "mm"))
   ) +
-  theme_void(base_size = 9, base_family = "serif") +
+  theme_void(base_size = 11, base_family = "serif") +
   theme(
     legend.position = "bottom",
     legend.margin = ggplot2::margin(0, 0, 0, 0),
@@ -386,7 +386,7 @@ paper_figure <- patchwork::wrap_plots(
   patchwork::wrap_elements(full = price_map),
   nrow = 1, widths = c(3, 1)
 )
-save_plot("paper_eda_panels.pdf", paper_figure, 9.5, 3.7)
+save_plot("paper_eda_panels.pdf", paper_figure, 9.5, 4.15)
 
 message("EDA exports written to ", normalizePath(output_dir))
 
