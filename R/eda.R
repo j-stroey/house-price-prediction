@@ -63,7 +63,7 @@ continuous_rows <- do.call(rbind, lapply(cont_variables, function(variable) {
   observed <- values[is.finite(values)]
   quartiles <- quantile(observed, probs = c(0.25, 0.75), names = FALSE)
   c(
-    variable, length(observed), sum(is.na(values)),
+    variable, sum(is.na(values)),
     one_decimal(c(
       mean(observed), sd(observed),
       if (length(observed)) min(observed) else NA_real_, quartiles[1],
@@ -84,7 +84,7 @@ categorical_rows <- do.call(rbind, lapply(cat_predictors, function(variable) {
     top_counts <- paste(top_labels, collapse = "\n")
   }
   modal_share <- if (length(counts)) 100 * counts[1] / sum(counts) else NA_real_
-  c(variable, sum(counts), sum(is.na(values)), length(counts), top_counts,
+  c(variable, sum(is.na(values)), length(counts), top_counts,
     one_decimal(modal_share), rep("", 4))
 }))
 
@@ -100,20 +100,19 @@ draw_summary_table <- function(path) {
                   gp = grid::gpar(fontfamily = "serif", fontsize = 10))
 
   table_rows <- rbind(
-    c("Panel A. Continuous variables", rep("", 9)),
-    c("Variable", "N", "Missing", "Mean", "SD", "Min", "Q1", "Median", "Q3", "Max"),
+    c("Panel A. Continuous variables", rep("", 8)),
+    c("Variable", "Missing", "Mean", "SD", "Min", "Q1", "Median", "Q3", "Max"),
     continuous_rows,
-    c("Panel B. Categorical variables", rep("", 9)),
-    c("Variable", "N", "Missing", "Levels", "Top counts", "Top share (%)", rep("", 4)),
+    c("Panel B. Categorical variables", rep("", 8)),
+    c("Variable", "Missing", "Levels", "Top counts", "Top share (%)", rep("", 4)),
     categorical_rows
   )
   panel_rows <- c(1, nrow(continuous_rows) + 3L)
   header_rows <- panel_rows + 1L
   row_height <- min(0.022, 0.831 / nrow(table_rows))
   body_size <- min(9, row_height * 297 / 25.4 * 72 * 0.72)
-  continuous_x <- c(0.072, 0.345, 0.414, 0.486, 0.559, 0.633, 0.707,
-                    0.781, 0.855, 0.929)
-  categorical_x <- c(0.072, 0.345, 0.414, 0.470, 0.497, 0.929)
+  continuous_x <- c(0.072, seq(0.355, 0.929, length.out = 8))
+  categorical_x <- c(0.072, 0.355, 0.420, 0.450, 0.929)
   table_top <- 0.892
   for (boundary in c(0, header_rows, panel_rows[2] - 1L, nrow(table_rows))) {
     rule_y <- table_top - boundary * row_height
@@ -133,7 +132,7 @@ draw_summary_table <- function(path) {
     values <- table_rows[row, seq_along(x)]
     justify <- rep("right", length(x))
     justify[1] <- "left"
-    if (is_categorical) justify[5] <- "left"
+    if (is_categorical) justify[4] <- "left"
 
     for (column in which(nzchar(values))) {
       grid::grid.text(
@@ -361,8 +360,12 @@ if (length(unmatched)) {
   warning(length(unmatched), " training neighborhood keys did not match the map.")
 }
 
+# Extend the map's vertical extent to match the taller figure.
+map_y_range <- unname(sf::st_bbox(map_data)[c("ymin", "ymax")])
+map_y_padding <- 0.04 * diff(map_y_range)
 price_map <- ggplot(map_data) +
   geom_sf(aes(fill = median_price), colour = "#FFFFFF", linewidth = 0.22) +
+  coord_sf(ylim = map_y_range + c(-map_y_padding, map_y_padding)) +
   scale_fill_steps(
     low = "#E8F4F6", high = bse_blue, na.value = "#E3E5E6",
     n.breaks = 5, nice.breaks = FALSE,
@@ -383,7 +386,7 @@ paper_figure <- patchwork::wrap_plots(
   patchwork::wrap_elements(full = price_map),
   nrow = 1, widths = c(3, 1)
 )
-save_plot("paper_eda_panels.pdf", paper_figure, 9.5, 3.45)
+save_plot("paper_eda_panels.pdf", paper_figure, 9.5, 3.7)
 
 message("EDA exports written to ", normalizePath(output_dir))
 
