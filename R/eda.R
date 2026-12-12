@@ -109,13 +109,17 @@ draw_summary_table <- function(path) {
   )
   panel_rows <- c(1, nrow(continuous_rows) + 3L)
   header_rows <- panel_rows + 1L
-  row_height <- min(0.022, 0.831 / nrow(table_rows))
+  # Reserve extra height only for Top counts cells that span multiple lines.
+  row_lines <- pmax(1L, lengths(strsplit(table_rows[, 4L], "\n", fixed = TRUE)))
+  row_units <- 1 + 0.65 * (row_lines - 1L)
+  row_height <- min(0.022, 0.831 / sum(row_units))
+  row_edges <- c(0, cumsum(row_height * row_units))
   body_size <- min(9, row_height * 297 / 25.4 * 72 * 0.72)
   continuous_x <- c(0.072, seq(0.355, 0.929, length.out = 8))
   categorical_x <- c(0.072, 0.355, 0.420, 0.450, 0.929)
   table_top <- 0.892
   for (boundary in c(0, header_rows, panel_rows[2] - 1L, nrow(table_rows))) {
-    rule_y <- table_top - boundary * row_height
+    rule_y <- table_top - row_edges[boundary + 1L]
     grid::grid.lines(
       x = c(0.06, 0.94), y = rep(rule_y, 2),
       gp = grid::gpar(lwd = if (boundary %in% c(0, nrow(table_rows))) 1.1 else 0.5)
@@ -123,7 +127,7 @@ draw_summary_table <- function(path) {
   }
 
   for (row in seq_len(nrow(table_rows))) {
-    y <- table_top - (row - 0.5) * row_height
+    y <- table_top - mean(row_edges[c(row, row + 1L)])
     is_panel <- row %in% panel_rows
     is_header <- row %in% header_rows
     is_categorical <- row >= panel_rows[2]
@@ -147,7 +151,7 @@ draw_summary_table <- function(path) {
 
   grid::grid.text(
     "Top share is the percentage in the most frequent category among nonmissing observations.",
-    x = 0.06, y = table_top - nrow(table_rows) * row_height - 0.018, just = "left",
+    x = 0.06, y = table_top - tail(row_edges, 1L) - 0.018, just = "left",
     gp = grid::gpar(fontfamily = "serif", fontsize = 8)
   )
 }
