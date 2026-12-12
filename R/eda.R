@@ -77,7 +77,7 @@ categorical_rows <- do.call(rbind, lapply(cat_predictors, function(variable) {
   values <- df[[variable]]
   counts <- sort(table(values), decreasing = TRUE)
   counts <- counts[counts > 0]
-  top <- head(counts, 2)
+  top <- head(counts, 3)
   top_labels <- paste0(names(top), " (", formatC(as.integer(top), big.mark = ","), ")")
   top_counts <- if (length(top)) paste(top_labels, collapse = " / ") else "–"
   if (nchar(top_counts) > 52) {

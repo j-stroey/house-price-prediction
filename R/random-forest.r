@@ -101,14 +101,14 @@ length(predictors)
 sqrt(32)
 
 tuning <- expand.grid(
-  mtry = c(12, 16, 20, 24, 32),
+  mtry = c(8, 12, 16, 18, 20, 22, 24, 32),
   nodesize = c(5, 10, 15, 20)
 )
 tuning$oob_rmse <- NA_real_
 tuning$oob_mse <- NA_real_
 
 # Setting n trees and storage for MSE vectors for all trees:
-n_trees = 50
+n_trees = 100
 rmse_by_tree <- matrix(
   NA_real_,
   nrow = n_trees,
@@ -117,6 +117,7 @@ rmse_by_tree <- matrix(
 
 # looping over parameter grid:
 for (i in seq_len(nrow(tuning))) {
+  print(paste0("forest ", i, "/", nrow(tuning)))
 
   # Fit forest:
   fit <- randomForest::randomForest(
@@ -125,7 +126,7 @@ for (i in seq_len(nrow(tuning))) {
     mtry = tuning$mtry[i],
     nodesize = tuning$nodesize[i],
     ntree = n_trees,
-    do.trace = 10
+    do.trace = 20
   )
 
   # Save performance metrics:
@@ -178,7 +179,7 @@ p_combined <- patchwork::wrap_plots(
   patchwork::plot_annotation(
     caption = glue::glue("Number of trees per forest: {n_trees}")
   )
-
+p_combined
 # Export tuning plot:
 ggsave("output/random-forest-tuning.pdf", p_combined,
        height = 3.5, width = 8, device = grDevices::cairo_pdf, bg = "white")
@@ -191,9 +192,9 @@ rf <- randomForest::randomForest(
   y = y_train,
   mtry = best_hyperparams$mtry,
   nodesize = best_hyperparams$nodesize,
-  ntree = 200,
+  ntree = 250,
   importance = TRUE,
-  do.trace = 10
+  do.trace = 20
 )
 
 predictions <- predict(rf, newdata = X_test)
