@@ -445,8 +445,6 @@ writeLines(lines, "regression_table.tex")
 
 cat(lines, sep = "\n")
 
-
-
 #### Penalised regression: Lambda tuning ####
 
 lambda_plot <- ggplot(
@@ -506,11 +504,6 @@ ggsave(
   width = 5.5,
   height = 5
 )
-
-# Export graph information
-write.csv(cv_curves, "data/jonas_lambda_tuning.csv", row.names = FALSE)
-write.csv(chosen, "data/jonas_lambda_selected.csv", row.names = FALSE)
-
 
 ### EXTRA GRAPHS BELOW  - NOT INCLUDED ###
 # 
