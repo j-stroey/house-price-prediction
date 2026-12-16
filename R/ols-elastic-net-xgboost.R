@@ -108,23 +108,6 @@ for(i in alphas){
   #Using 1 SE away values
   pred <- as.numeric(predict(fits[[key]], newx = x_test_glm, s = "lambda.1se"))
   
-  # Figuring out which variables were dropped
-  coefs <- coef(fits[[key]], s = "lambda.1se")
-  dropped_vars <- rownames(coefs)[
-    as.vector(coefs) == 0
-  ]
-  dropped_vars <- setdiff(dropped_vars, "(Intercept)")
-  
-  cat("\n----------------------------------\n")
-  cat("Regression:", key, "\n")
-  cat("Number of variables dropped:", length(dropped_vars), "\n")
-  cat("Dropped variables:\n")
-  if (length(dropped_vars) > 0) {
-    print(dropped_vars)
-  } else {
-    cat("None\n")
-  }
-  
   results[[key]] <- data.frame(
     actual    = y_test,
     predicted = as.numeric(pred),
@@ -377,50 +360,6 @@ comparison_all <- results_all |>
   arrange(RMSE)
 
 comparison_all
-
-#### Exploratory data Analysis: Figure 1 - Table of Summary Statistics ###
-vars <- c("UNITPRICE", "CONSTRUCTEDAREA", "ROOMNUMBER", "BATHNUMBER",
-          "HASTERRACE", "LONGITUDE", "LATITUDE", "CADCONSTRUCTIONYEAR")
-
-labels <- c(
-  UNITPRICE           = "Unit price (\\texteuro/m$^2$)",
-  CONSTRUCTEDAREA     = "Area (m$^2$)",
-  ROOMNUMBER          = "Rooms",
-  BATHNUMBER          = "Bathrooms",
-  HASTERRACE          = "Terrace (0/1)",
-  LONGITUDE           = "LONgitude",
-  LATITUDE            = "Latitude",
-  CADCONSTRUCTIONYEAR = "Construction year"
-)
-
-digits <- c(UNITPRICE = 0, CONSTRUCTEDAREA = 1, ROOMNUMBER = 2, BATHNUMBER = 2,
-            HASTERRACE = 2, LONGITUDE = 4, LATITUDE = 4, CADCONSTRUCTIONYEAR = 0)
-
-fmt <- function(x, d, sep = ",") formatC(x, format = "f", digits = d, big.mark = sep)
-
-compact <- df |>
-  select(all_of(vars)) |>
-  pivot_longer(everything(), names_to = "var") |>
-  group_by(var) |>
-  summarise(Mean = mean(value), SD = sd(value), Median = median(value),
-            .groups = "drop") |>
-  arrange(match(var, vars)) |>
-  rowwise() |>
-  mutate(
-    sep = if (var == "CADCONSTRUCTIONYEAR") "" else ",",
-    across(c(Mean, SD, Median), ~ fmt(.x, digits[[var]], sep)),
-    Variable = labels[[var]]
-  ) |>
-  ungroup() |>
-  select(Variable, Mean, SD, Median)
-
-tab <- kbl(compact, format = "latex", booktabs = TRUE, escape = FALSE,
-           align = "lrrr", linesep = "") |>
-  pack_rows("Outcome", 1, 1) |>
-  pack_rows("Dwelling", 2, 5) |>
-  pack_rows("Location and age", 6, 8)
-
-writeLines(as.character(tab), "summary_stats_compact.tex")
 
 ### Helper function for Pen Regression Tuning ###
  cv_curves <- imap_dfr(fits, function(f, key) {
