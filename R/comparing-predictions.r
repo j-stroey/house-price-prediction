@@ -50,6 +50,8 @@ p_comparison <- ggplot(comparison, aes(x = actual, y = predicted)) +
     y = "Predicted asking price (€/m²)"
   )
 
+print(p_comparison)
+
 p_comparison |> ggsave(
   filename = "output/pred-comparison.pdf",
   width = 8.3,
@@ -91,6 +93,8 @@ p_xgb_imp <- ggplot(
     x = NULL,
     y = "Share of total split gain"
   )
+
+print(p_rf_imp + p_xgb_imp)
 
 (p_rf_imp + p_xgb_imp) |> 
   ggsave(filename="output/importance_comparison.pdf", width=8.3, height=3)

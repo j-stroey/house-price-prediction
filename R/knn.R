@@ -5,7 +5,9 @@ set.seed(123)
 
 #Data Prep
 
-bcn <- read.csv("C:/Users/tomfa/OneDrive/Documents/BSE/Economics Programme/Term 1/Data Science/Group Project/barcelona_listings.csv")
+#bcn <- read.csv("C:/Users/tomfa/OneDrive/Documents/BSE/Economics Programme/Term 1/Data Science/Group Project/barcelona_listings.csv")
+
+bcn <- read.csv("data/barcelona_listings.csv")
 bcn <- subset(bcn, select = -PRICE)
 
 
@@ -128,7 +130,8 @@ results_df <- data.frame(
   residual  = y.test - knn.fit$pred
 )
 
-write.csv(results_df, "data/knn_predictions.csv", row.names = FALSE)
+write.csv(results_df, "output/knn_predictions.csv", row.names = FALSE)
+#write.csv(results_df, "data/knn_predictions.csv", row.names = FALSE)
 
 ### EXTENSION: VALIDATING WITH AND WITHOUT NEIGHBORHOODS
 
