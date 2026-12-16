@@ -1,18 +1,10 @@
 source("R/config.r")
 devtools::install_github("paezha/idealista18")
 
-library(readr)
-library(dplyr) 
-library(ggplot2) 
-library(idealista18) 
-library(sf) 
-library(skimr) 
-library(glmnet)
-library(xgboost)
-library(here)
-library(kableExtra)
-library(DiagrammeR)
-library("Ckmeans.1d.dp")
+pacman::p_load(
+  readr, dplyr, ggplot2, idealista18, sf, skimr,
+  glmnet, xgboost, here, kableExtra, DiagrammeR, Ckmeans.1d.dp
+)
 
 # Parameters
 n_folds <- 5 # For LASSO/RIDGE
@@ -349,7 +341,7 @@ xgboost_importance <- xgb.ggplot.importance(
 print(xgboost_importance)
 
 ggsave(
-  "xgboost_importance.png",
+  "output/xgboost_importance.png",
   plot = xgboost_importance,
   width = 8,
   height = 6,
@@ -547,8 +539,8 @@ print(lambda_plot)
 ggsave(
   filename = "output/lambda_tuning.png",
   plot = lambda_plot,
-  width = 8.3,
-  height = 3.5
+  width = 5.5,
+  height = 5
 )
 
 # Export graph information
