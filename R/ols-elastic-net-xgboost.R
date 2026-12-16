@@ -400,7 +400,7 @@ fmt <- function(x, d, sep = ",") formatC(x, format = "f", digits = d, big.mark =
 
 compact <- df |>
   select(all_of(vars)) |>
-  pivot_LONger(everything(), names_to = "var") |>
+  pivot_longer(everything(), names_to = "var") |>
   group_by(var) |>
   summarise(Mean = mean(value), SD = sd(value), Median = median(value),
             .groups = "drop") |>
