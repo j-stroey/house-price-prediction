@@ -432,6 +432,17 @@ writeLines(as.character(tab), "summary_stats_compact.tex")
  }) |>
 mutate(Alpha = factor(alpha))
 
+ chosen <- imap_dfr(fits, function(f, key) {
+   tibble(
+     alpha  = as.numeric(sub("LASSO_RIDGE_Alpha:", "", key)),
+     rule   = c("Minimum CV error", "1 SE rule (used)"),
+     lambda = c(f$lambda.min, f$lambda.1se),
+     cvm    = c(f$cvm[f$lambda == f$lambda.min],
+                f$cvm[f$lambda == f$lambda.1se])
+   )
+ }) |>
+   mutate(Alpha = factor(alpha))
+
 ####### TABLE 1 OLS ##########
 #### OLS regression table: Training sample only ####
 #### Baseline OLS regression table ####
