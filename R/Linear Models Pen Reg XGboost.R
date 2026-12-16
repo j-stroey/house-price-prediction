@@ -11,7 +11,7 @@ n_folds <- 5 # For LASSO/RIDGE
 results <- list() # Will return list of results across models
 
 # Using Viktor's cleaned data from the csv, making categoricals
-df <- read_csv(here("data", "barceLONa_listings.csv"))%>% 
+df <- read_csv(here("data", "barcelona_listings.csv"))%>% 
   mutate(across(all_of(cat_predictors), as.factor))
 
 train <- df |> filter(is_train==1)
