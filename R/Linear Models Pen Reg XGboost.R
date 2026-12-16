@@ -11,7 +11,7 @@ n_folds <- 5 # For LASSO/RIDGE
 results <- list() # Will return list of results across models
 
 # Using Viktor's cleaned data from the csv, making categoricals
-df <- read_csv(here("data", "barceLONa_listings.csv"))%>% 
+df <- read_csv(here("data", "barcelona_listings.csv"))%>% 
   mutate(across(all_of(cat_predictors), as.factor))
 
 train <- df |> filter(is_train==1)
@@ -350,7 +350,7 @@ ggsave(
 
 write.csv(
   importance |> head(10) |> select(Feature, Gain),
-  file = "jonas_xgb_imp.csv",
+  file = "data/jonas_xgb_imp.csv",
   row.names = FALSE
 )
 
@@ -544,8 +544,8 @@ ggsave(
 )
 
 # Export graph information
-write.csv(cv_curves, "jonas_lambda_tuning.csv", row.names = FALSE)
-write.csv(chosen, "jonas_lambda_selected.csv", row.names = FALSE)
+write.csv(cv_curves, "data/jonas_lambda_tuning.csv", row.names = FALSE)
+write.csv(chosen, "data/jonas_lambda_selected.csv", row.names = FALSE)
 
 
 ### EXTRA GRAPHS BELOW  - NOT INCLUDED ###
