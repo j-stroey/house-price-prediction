@@ -90,9 +90,9 @@ results[["linear_base"]] <- data.frame(
 
 # Adding interactions for area and neighbourhoods
 x_train_glm <- model.matrix(UNITPRICE ~ . + CONSTRUCTEDAREA:NEIGHBORHOOD +
-                            NEIGHBORHOOD:CONDITION + CONSTRUCTEDAREA^2, data = train)[, -1]
+                            NEIGHBORHOOD:CONDITION, data = train)[, -1]
 x_test_glm  <- model.matrix(UNITPRICE ~ . + CONSTRUCTEDAREA:NEIGHBORHOOD +
-                              NEIGHBORHOOD:CONDITION + CONSTRUCTEDAREA^2, data = test)[, -1]
+                              NEIGHBORHOOD:CONDITION, data = test)[, -1]
 
 alphas <- c(0, 0.25, 0.5, 0.75, 1)
 fits    <- list()   
