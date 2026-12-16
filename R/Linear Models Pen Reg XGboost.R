@@ -350,7 +350,7 @@ ggsave(
 
 write.csv(
   importance |> head(10) |> select(Feature, Gain),
-  file = "jonas_xgb_imp.csv",
+  file = "data/jonas_xgb_imp.csv",
   row.names = FALSE
 )
 
@@ -544,8 +544,8 @@ ggsave(
 )
 
 # Export graph information
-write.csv(cv_curves, "jonas_lambda_tuning.csv", row.names = FALSE)
-write.csv(chosen, "jonas_lambda_selected.csv", row.names = FALSE)
+write.csv(cv_curves, "data/jonas_lambda_tuning.csv", row.names = FALSE)
+write.csv(chosen, "data/jonas_lambda_selected.csv", row.names = FALSE)
 
 
 ### EXTRA GRAPHS BELOW  - NOT INCLUDED ###
