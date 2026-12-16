@@ -1,5 +1,5 @@
 # Loading packages:
-pacman::p_load(tidyverse, randomForest, glmnet, sf, rio, ggtext, glue)
+pacman::p_load(tidyverse, randomForest, glmnet, sf, rio, ggtext, glue, patchwork)
 
 # Setting seed for reprodicability
 set.seed(123)

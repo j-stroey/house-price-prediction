@@ -231,6 +231,9 @@ print(p_importance)
 
 ggsave("output/random-forest-importance-top10.pdf", p_importance, height = 4, width = 6)
 
+head(predictor_importance, 10) |> 
+  write_csv("output/rf_imp.csv")
+
 # Plot all predictors:
 p_importance_all <- ggplot(
   predictor_importance,

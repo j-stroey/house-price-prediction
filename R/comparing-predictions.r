@@ -1,5 +1,12 @@
 source("R/config.r")
 
+# Data:
+data <- import("data/barcelona_listings.csv")
+
+#Use the existing train/test split.
+test  <- data |> filter(is_train == 0L)
+y_test <- test[[target]]
+
 # Prediction error plots:
 ols_predictions <- read_csv("output/ols_predictions.csv")
 lasso_predictions <- read_csv("output/lasso_predictions.csv")
@@ -7,7 +14,7 @@ knn_predictions <- read_csv("output/knn_predictions.csv")
 rf_predictions <- read_csv("output/random-forest-predictions.csv")
 xg_predictions <- read_csv("output/xgboost_predictions.csv")
 
-
+# saving objects:
 pred_ols <- ols_predictions$predicted
 pred_lasso <- lasso_predictions$predicted
 pred_knn <- knn_predictions$predicted
@@ -82,7 +89,7 @@ p_xgb_imp <- ggplot(
   labs(
     title = "**XGBoost:** top 10 predictors",
     x = NULL,
-    y = "Share of total split gain (%)"
+    y = "Share of total split gain"
   )
 
 (p_rf_imp + p_xgb_imp) |> 
