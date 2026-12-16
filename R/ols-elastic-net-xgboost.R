@@ -311,6 +311,11 @@ results[["xgb"]] <- data.frame(
   squared_error = (y_test - pred)^2
 )
 
+# Saving predictions:
+write_csv(results[["linear_base"]], "output/ols_predictions.csv")
+write_csv(results[["LASSO_RIDGE_Alpha:1"]], "output/lasso_predictions.csv")
+write_csv(results[["xgb"]], "output/xgboost_predictions.csv")
+
 #### XGBoost variable importance ####
 importance <- xgb.importance(model = xgb_fit)
 
@@ -350,9 +355,10 @@ ggsave(
 
 write.csv(
   importance |> head(10) |> select(Feature, Gain),
-  file = "data/jonas_xgb_imp.csv",
+  file = "output/xgb_imp.csv",
   row.names = FALSE
 )
+
 
 #### Comparing results ####
 
