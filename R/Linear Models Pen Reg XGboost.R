@@ -285,7 +285,7 @@ xgboost_tune <- ggplot(
 print(xgboost_tune)
 
 ggsave(
-  filename = "output/xgboost_tune.pdf",
+  filename = "output/xgboost_tune.png",
   plot = xgboost_tune,
   width = 8.3,
   height = 3
@@ -426,7 +426,7 @@ writeLines(as.character(tab), "summary_stats_compact.tex")
 
 
 
-####### TABLE 1 OSL ##########
+####### TABLE 1 OLS ##########
 #### OLS regression table: Training sample only ####
 #### Baseline OLS regression table ####
 
@@ -491,66 +491,65 @@ cat(lines, sep = "\n")
 
 
 
-####### FIGURE 2 - Penalised Regression Hyperparameter Tuning #######
+#### Penalised regression: Lambda tuning ####
 
-#### Elastic net: Lambda tuning ####
-
-library(purrr)
-
-# Extract cross-validation results
-cv_curves <- imap_dfr(fits, function(f, key) {
-  data.frame(
-    alpha = as.numeric(sub("LASSO_RIDGE_Alpha:", "", key)),
-    lambda = f$lambda,
-    MSE = f$cvm
-  )
-})
-
-# Extract selected lambda values
-chosen <- imap_dfr(fits, function(f, key) {
-  data.frame(
-    alpha = as.numeric(sub("LASSO_RIDGE_Alpha:", "", key)),
-    lambda = c(f$lambda.min, f$lambda.1se),
-    MSE = f$cvm[match(c(f$lambda.min, f$lambda.1se), f$lambda)],
-    Rule = c("Minimum CV MSE", "One-SE rule")
-  )
-})
-
-# Plot tuning curves
 lambda_plot <- ggplot(
   cv_curves,
   aes(x = lambda, y = MSE, colour = factor(alpha))
 ) +
-  geom_line(linewidth = 0.9) +
+  geom_line(linewidth = 0.6) +
   geom_point(
     data = chosen,
     aes(shape = Rule),
-    size = 3
+    size = 2
   ) +
-  scale_x_log10() +
-  scale_colour_viridis_d(
-    end = 0.9,
+  scale_x_log10(
+    labels = scales::label_number()
+  ) +
+  scale_y_continuous(
+    labels = scales::label_comma()
+  ) +
+  scale_colour_manual(
+    values = c(
+      "0"    = jonas_purple,
+      "0.25" = jonas_blue,
+      "0.5"  = jonas_teal,
+      "0.75" = jonas_green,
+      "1"    = jonas_orange
+    ),
     labels = c("0 (Ridge)", "0.25", "0.50", "0.75", "1 (LASSO)")
   ) +
-  scale_shape_manual(values = c(1, 16)) +
+  scale_shape_manual(
+    values = c("Minimum CV MSE" = 1, "One-SE rule" = 16)
+  ) +
   labs(
-    title = "Regularisation parameter selection",
-    subtitle = "Five-fold cross-validation",
     x = expression(lambda ~ "(log scale)"),
     y = "Cross-validated MSE",
     colour = expression(alpha),
     shape = NULL
   ) +
-  theme_minimal(base_size = 12) +
-  theme(
+  guides(
+    colour = guide_legend(order = 1, nrow = 1),
+    shape = guide_legend(order = 2, nrow = 1)
+  ) +
+  (theme_get() %+replace% theme(
+    axis.title.x = element_text(family = "serif"),
+    legend.title = element_text(family = "serif"),
+    legend.text = element_text(family = "serif", size = 9),
     legend.position = "bottom",
-    panel.grid.minor = element_blank()
-  )
+    legend.box = "vertical",
+    legend.spacing.y = grid::unit(0, "cm"),
+    plot.margin = ggplot2::margin(t = 5, r = 15, b = 5, l = 5)
+  ))
 
 print(lambda_plot)
 
-ggsave("lambda_tuning.png",
-       lambda_plot, width = 9, height = 6, dpi = 300)
+ggsave(
+  filename = "output/lambda_tuning.png",
+  plot = lambda_plot,
+  width = 8.3,
+  height = 3.5
+)
 
 # Export graph information
 write.csv(cv_curves, "jonas_lambda_tuning.csv", row.names = FALSE)
