@@ -422,7 +422,15 @@ tab <- kbl(compact, format = "latex", booktabs = TRUE, escape = FALSE,
 
 writeLines(as.character(tab), "summary_stats_compact.tex")
 
-
+### Helper function for Pen Regression Tuning ###
+ cv_curves <- imap_dfr(fits, function(f, key) {
+   tibble(
+     alpha  = as.numeric(sub("LASSO_RIDGE_Alpha:", "", key)),
+     lambda = f$lambda,
+     cvm    = f$cvm
+   )
+ }) |>
+mutate(Alpha = factor(alpha))
 
 ####### TABLE 1 OLS ##########
 #### OLS regression table: Training sample only ####
