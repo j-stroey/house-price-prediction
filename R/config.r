@@ -22,6 +22,9 @@ jonas_colors <- c(
   red = jonas_red
 )
 
+# Create output folder in directory:
+dir.create("output", showWarnings = FALSE, recursive = TRUE)
+
 # Default theme for all ggplots in this session
 ggplot2::theme_set(
   ggplot2::theme_bw(base_size = 12, base_family = "serif") +

@@ -128,7 +128,7 @@ results_df <- data.frame(
   residual  = y.test - knn.fit$pred
 )
 
-write.csv(results_df, "knn_predictions.csv", row.names = FALSE)
+write.csv(results_df, "data/knn_predictions.csv", row.names = FALSE)
 
 ### EXTENSION: VALIDATING WITH AND WITHOUT NEIGHBORHOODS
 

@@ -13,7 +13,6 @@ if (anyNA(data[, c(target, predictors)])) {
 # 2. Use the existing train/test split.
 train <- data |> filter(is_train == 1L)
 test  <- data |> filter(is_train == 0L)
-dir.create("output", showWarnings = FALSE, recursive = TRUE)
 
 # Give each neighborhood one row. The cluster inputs use training prices only.
 neighborhood_stats <- train |>
@@ -179,7 +178,9 @@ p_combined <- patchwork::wrap_plots(
   patchwork::plot_annotation(
     caption = glue::glue("Number of trees per forest: {n_trees}")
   )
+
 p_combined
+
 # Export tuning plot:
 ggsave("output/random-forest-tuning.pdf", p_combined,
        height = 3.5, width = 8, device = grDevices::cairo_pdf, bg = "white")
@@ -197,6 +198,7 @@ rf <- randomForest::randomForest(
   do.trace = 20
 )
 
+# Predict on test data:
 predictions <- predict(rf, newdata = X_test)
 pred_rf <- predictions
 test_rmse <- sqrt(mean((y_test - predictions)^2))
@@ -231,8 +233,8 @@ print(p_importance)
 
 ggsave("output/random-forest-importance-top10.pdf", p_importance, height = 4, width = 6)
 
-head(predictor_importance, 10) |> 
-  write_csv("output/rf_imp.csv")
+# Write predictor importance to file to be picked up by downstream script:
+head(predictor_importance, 10) |> write_csv("output/rf_imp.csv")
 
 # Plot all predictors:
 p_importance_all <- ggplot(
@@ -251,16 +253,12 @@ p_importance_all <- ggplot(
 print(p_importance_all)
 ggsave("output/random-forest-importance-all.pdf", p_importance_all, height = 8, width = 6)
 
-
-
+# Writing file with predictions for downstream script:
 prediction_data <- tibble(
   actual = y_test,
   predicted = predictions
 )
-
 write.csv(prediction_data, "output/random-forest-predictions.csv")
-
-
 
 price_range <- range(prediction_data$actual, prediction_data$predicted)
 
